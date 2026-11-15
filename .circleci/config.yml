@@ -43,6 +43,7 @@ commands:
       - run: >
           cmake -DWITH_TESTS=ON \
             -DWITH_EXAMPLES=ON \
+            -DWITH_BENCHMARKS=ON \
             -DCMAKE_BUILD_TYPE=Debug \
             -DSANITIZE=ON \
             .
@@ -51,6 +52,7 @@ commands:
     steps:
       - run: >
           cmake -DWITH_TESTS=ON \
+            -DWITH_BENCHMARKS=ON \
             -DCMAKE_BUILD_TYPE=Release \
             .
       - run: make -j 16 VERBOSE=1
