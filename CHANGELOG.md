@@ -8,6 +8,7 @@ Next
 - [Fix `cbor_encode_half` rounding of values too small for half precision](https://github.com/PJK/libcbor/pull/477) (by [sage-mode-hunter](https://github.com/sage-mode-hunter))
   - Subnormal singles now encode as signed zero instead of unrelated non-zero values, and values in [2^-25, 2^-24) round to 2^-24 instead of zero
 - [Fix use-after-free in `cbor_array_replace`, `cbor_array_set`, and `cbor_tag_set_item` when the new value is, or is owned by, the item being replaced](https://github.com/PJK/libcbor/pull/479) (reported by [mzfr](https://github.com/mzfr))
+- Fix `cbor_copy`, `cbor_copy_definite`, and `cbor_describe` for tags with no item set
 
 0.15.0 (2026-11-15)
 ---------------------
