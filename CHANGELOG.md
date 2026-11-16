@@ -9,6 +9,7 @@ Next
   - Subnormal singles now encode as signed zero instead of unrelated non-zero values, and values in [2^-25, 2^-24) round to 2^-24 instead of zero
 - [Fix use-after-free in `cbor_array_replace`, `cbor_array_set`, and `cbor_tag_set_item` when the new value is, or is owned by, the item being replaced](https://github.com/PJK/libcbor/pull/479) (reported by [mzfr](https://github.com/mzfr))
 - [Fix NULL dereference in `cbor_copy`, `cbor_copy_definite`, and `cbor_describe` when a tag has no item set](https://github.com/PJK/libcbor/pull/480) (based on [#476](https://github.com/PJK/libcbor/pull/476) by [mzfr](https://github.com/mzfr))
+- Fix `cbor_string_codepoint_count` for indefinite strings
 
 0.15.0 (2026-11-15)
 ---------------------
