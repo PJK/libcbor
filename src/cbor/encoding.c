@@ -155,8 +155,14 @@ size_t cbor_encode_half(float value, unsigned char* buffer,
       CBOR_ASSERT(mant == 0u);
       res = (uint16_t)((val & 0x80000000u) >> 16u | 0x7C00u);
     }
-  } else if (exp == 0x00) { /* Zeroes or subnorms */
-    res = (uint16_t)((val & 0x80000000u) >> 16u | mant >> 13u);
+  } else if (exp == 0x00) {
+    /* Zero, or a subnormal. Every subnormal single is smaller than 2^-126,
+     * far below half the smallest half-precision subnormal (2^-24), so it
+     * rounds to zero. Shifting the significand down instead would
+     * reinterpret it as a half-precision significand, dropping the exponent
+     * and yielding a value of up to 1023 * 2^-24. The sign bit is preserved
+     * so that tiny negative values round to negative zero, as below. */
+    res = (uint16_t)((val & 0x80000000u) >> 16u);
   } else { /* Normal numbers */
     int8_t logical_exp = (int8_t)(exp - 127);
     CBOR_ASSERT(logical_exp == exp - 127);
