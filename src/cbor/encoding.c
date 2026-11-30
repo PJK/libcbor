@@ -155,26 +155,36 @@ size_t cbor_encode_half(float value, unsigned char* buffer,
       CBOR_ASSERT(mant == 0u);
       res = (uint16_t)((val & 0x80000000u) >> 16u | 0x7C00u);
     }
-  } else if (exp == 0x00) { /* Zeroes or subnorms */
-    res = (uint16_t)((val & 0x80000000u) >> 16u | mant >> 13u);
+  } else if (exp == 0x00) {
+    /* Zero, or a subnormal. Every subnormal single is smaller than 2^-126,
+     * far below half the smallest half-precision subnormal (2^-24), so it
+     * rounds to zero. Shifting the significand down instead would
+     * reinterpret it as a half-precision significand, dropping the exponent
+     * and yielding a value of up to 1023 * 2^-24. The sign bit is preserved
+     * so that tiny negative values round to negative zero, as below. */
+    res = (uint16_t)((val & 0x80000000u) >> 16u);
   } else { /* Normal numbers */
     int8_t logical_exp = (int8_t)(exp - 127);
     CBOR_ASSERT(logical_exp == exp - 127);
 
     // Now we know that 2^exp <= 0 logically
-    if (logical_exp < -24) {
-      /* Too small to represent even as a half-precision subnormal; round to
+    if (logical_exp < -25) {
+      /* Below half the smallest half-precision subnormal (2^-24); round to
        * zero. The sign bit is preserved so that small negative values round
        * to negative zero rather than positive zero. */
       res = (uint16_t)((val & 0x80000000u) >> 16u);
     } else if (logical_exp < -14) {
-      /* Offset the remaining decimal places by shifting the significand, the
-         value is lost. This is an implementation decision that works around the
-         absence of standard half-float in the language. */
-      res = (uint16_t)((val & 0x80000000u) >> 16u) |  // Extract sign bit
-            ((uint16_t)(1u << (24u + logical_exp)) +
-             (uint16_t)(((mant >> (-logical_exp - 2)) + 1) >>
-                        1));  // Round half away from zero for simplicity
+      /* A half-precision subnormal, counted in units of 2^-24. The value is
+       * the 24-bit significand (with the implicit leading one) times
+       * 2^(logical_exp + 1), so shift it right by -logical_exp - 1 (14 to 24
+       * places), rounding half away from zero for simplicity. Values in
+       * [2^-25, 2^-24) round up to 2^-24. Rounding up from the largest
+       * subnormal carries into the exponent field, which correctly yields
+       * the smallest normal number, 2^-14. */
+      uint32_t significand = mant | 0x800000u;
+      uint8_t shift = (uint8_t)(-logical_exp - 1);
+      res = (uint16_t)((val & 0x80000000u) >> 16u |
+                       (significand + (1u << (shift - 1u))) >> shift);
     } else if (logical_exp > 15) {
       /* Too large to represent as a half-precision number (the largest
        * finite half is 65504). Without this check, the exponent bits below

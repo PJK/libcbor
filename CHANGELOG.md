@@ -5,6 +5,9 @@ Template:
 Next
 ---------------------
 
+- [Fix `cbor_encode_half` rounding of values too small for half precision](https://github.com/PJK/libcbor/pull/477) (by [sage-mode-hunter](https://github.com/sage-mode-hunter))
+  - Subnormal singles now encode as signed zero instead of unrelated non-zero values, and values in [2^-25, 2^-24) round to 2^-24 instead of zero
+
 0.15.0 (2026-11-15)
 ---------------------
 

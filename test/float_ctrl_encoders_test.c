@@ -150,6 +150,18 @@ static void test_half(void** _state _CBOR_UNUSED) {
   assert_half_float_codec_identity();
 }
 
+/* Encode the single-precision float with the given bit pattern and check it
+ * comes out as the expected half-precision bytes. Bit patterns are used
+ * instead of literals because subnormal literals are not portable. */
+static void assert_half_from_bits(uint32_t bits, unsigned char hi,
+                                  unsigned char lo) {
+  float value;
+  memcpy(&value, &bits, sizeof(value));
+  assert_size_equal(3, cbor_encode_half(value, buffer, 512));
+  assert_memory_equal(buffer, ((unsigned char[]){0xF9, hi, lo}), 3);
+  assert_half_float_codec_identity();
+}
+
 /* Check that buffer holds a valid half-precision CBOR NaN with the expected
  * sign (0 = positive, non-zero = negative), then verify encode/decode
  * round-trip. The exact payload bits are not checked because the C NAN
@@ -255,6 +267,64 @@ static void test_half_overflow_to_infinity(void** _state _CBOR_UNUSED) {
   assert_size_equal(3, cbor_encode_half(-3.4028234663852886e+38f, buffer, 512));
   assert_memory_equal(buffer, ((unsigned char[]){0xF9, 0xFC, 0x00}), 3);
   assert_half_float_codec_identity();
+}
+
+/* Subnormal singles (biased exponent 0, non-zero significand) are all
+ * smaller than 2^-126, far below the smallest half-precision subnormal
+ * (2^-24), and must round to signed zero. cbor_encode_half used to shift
+ * their significand into the half-precision significand field, which drops
+ * the exponent and encodes an unrelated value of up to 1023 * 2^-24: the
+ * largest subnormal single, 1.17549421e-38, came out as 6.0975552e-05. That
+ * also broke monotonicity, since the smallest normal single is larger and
+ * has always encoded as zero. */
+static void test_half_underflow_to_zero(void** _state _CBOR_UNUSED) {
+  /* Smallest positive subnormal single, 2^-149 */
+  assert_half_from_bits(0x00000001u, 0x00, 0x00);
+  assert_half_from_bits(0x80000001u, 0x80, 0x00);
+
+  /* Largest subnormal whose significand vanishes when shifted by 13 */
+  assert_half_from_bits(0x00001FFFu, 0x00, 0x00);
+
+  /* First subnormal that used to encode as a non-zero half (0x0001) */
+  assert_half_from_bits(0x00002000u, 0x00, 0x00);
+  assert_half_from_bits(0x80002000u, 0x80, 0x00);
+
+  /* Used to encode as 0x0100 = 1.5258789e-05 */
+  assert_half_from_bits(0x00200000u, 0x00, 0x00);
+
+  /* Largest subnormal single, 1.17549421e-38; used to encode as 0x03FF =
+   * 6.0975552e-05, the largest half-precision subnormal */
+  assert_half_from_bits(0x007FFFFFu, 0x00, 0x00);
+  assert_half_from_bits(0x807FFFFFu, 0x80, 0x00);
+
+  /* Smallest normal single, 1.17549435e-38, is larger than every value above
+   * and has always encoded as zero */
+  assert_half_from_bits(0x00800000u, 0x00, 0x00);
+  assert_half_from_bits(0x80800000u, 0x80, 0x00);
+}
+
+/* Values in [2^-25, 2^-24) are at least half the smallest half-precision
+ * subnormal and round up to it, consistent with the round-half-away-from-zero
+ * rule used for the rest of the subnormal range. They used to round to zero
+ * because the underflow cutoff was one binade too high. */
+static void test_half_round_to_smallest_subnormal(void** _state _CBOR_UNUSED) {
+  /* Largest single below 2^-25 still rounds to zero */
+  assert_half_from_bits(0x32FFFFFFu, 0x00, 0x00);
+  assert_half_from_bits(0xB2FFFFFFu, 0x80, 0x00);
+
+  /* 2^-25, exactly half of 2^-24, rounds away from zero */
+  assert_half_from_bits(0x33000000u, 0x00, 0x01);
+  assert_half_from_bits(0xB3000000u, 0x80, 0x01);
+
+  /* 1.5 * 2^-25 */
+  assert_half_from_bits(0x33400000u, 0x00, 0x01);
+
+  /* Largest single below 2^-24 */
+  assert_half_from_bits(0x337FFFFFu, 0x00, 0x01);
+  assert_half_from_bits(0xB37FFFFFu, 0x80, 0x01);
+
+  /* 2^-24 itself */
+  assert_half_from_bits(0x33800000u, 0x00, 0x01);
 }
 
 /* Check that buffer holds a single-precision CBOR NaN with the given sign
@@ -384,6 +454,8 @@ int main(void) {
       cmocka_unit_test(test_half_special),
       cmocka_unit_test(test_half_infinity),
       cmocka_unit_test(test_half_overflow_to_infinity),
+      cmocka_unit_test(test_half_underflow_to_zero),
+      cmocka_unit_test(test_half_round_to_smallest_subnormal),
   };
   return cmocka_run_group_tests(tests, NULL, NULL);
 }
