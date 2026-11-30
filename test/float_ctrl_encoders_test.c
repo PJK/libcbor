@@ -303,6 +303,30 @@ static void test_half_underflow_to_zero(void** _state _CBOR_UNUSED) {
   assert_half_from_bits(0x80800000u, 0x80, 0x00);
 }
 
+/* Values in [2^-25, 2^-24) are at least half the smallest half-precision
+ * subnormal and round up to it, consistent with the round-half-away-from-zero
+ * rule used for the rest of the subnormal range. They used to round to zero
+ * because the underflow cutoff was one binade too high. */
+static void test_half_round_to_smallest_subnormal(void** _state _CBOR_UNUSED) {
+  /* Largest single below 2^-25 still rounds to zero */
+  assert_half_from_bits(0x32FFFFFFu, 0x00, 0x00);
+  assert_half_from_bits(0xB2FFFFFFu, 0x80, 0x00);
+
+  /* 2^-25, exactly half of 2^-24, rounds away from zero */
+  assert_half_from_bits(0x33000000u, 0x00, 0x01);
+  assert_half_from_bits(0xB3000000u, 0x80, 0x01);
+
+  /* 1.5 * 2^-25 */
+  assert_half_from_bits(0x33400000u, 0x00, 0x01);
+
+  /* Largest single below 2^-24 */
+  assert_half_from_bits(0x337FFFFFu, 0x00, 0x01);
+  assert_half_from_bits(0xB37FFFFFu, 0x80, 0x01);
+
+  /* 2^-24 itself */
+  assert_half_from_bits(0x33800000u, 0x00, 0x01);
+}
+
 /* Check that buffer holds a single-precision CBOR NaN with the given sign
  * bit (0x80 or 0x00), then verify that decoding and encoding it again
  * reproduces the bytes. The payload bits are not checked because the C NAN
@@ -431,6 +455,7 @@ int main(void) {
       cmocka_unit_test(test_half_infinity),
       cmocka_unit_test(test_half_overflow_to_infinity),
       cmocka_unit_test(test_half_underflow_to_zero),
+      cmocka_unit_test(test_half_round_to_smallest_subnormal),
   };
   return cmocka_run_group_tests(tests, NULL, NULL);
 }

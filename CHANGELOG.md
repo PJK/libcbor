@@ -6,7 +6,8 @@ Next
 ---------------------
 
 - [Fix `cbor_encode_half` encoding subnormal singles as unrelated non-zero values](https://github.com/PJK/libcbor/pull/477) (by [sage-mode-hunter](https://github.com/sage-mode-hunter))
-  - Inputs with a zero biased exponent and a non-zero significand (every single smaller than 1.1754944e-38) had their significand shifted into the half-precision significand field, which drops the exponent and encodes a value of up to 1023 * 2^-24 (e.g. the largest subnormal single, 1.17549421e-38, encoded as 6.0975552e-05, while the larger smallest normal single correctly encoded as zero). They now round to signed zero, completing [#439](https://github.com/PJK/libcbor/pull/439), which fixed the same class of bug at the top of the half-precision range
+  - Subnormal singles (non-zero, with magnitude below 1.1754944e-38) whose significand is `0x2000` or larger had it shifted into the half-precision significand field, which drops the exponent and encodes a value of up to 1023 * 2^-24 (e.g. the largest subnormal single, 1.17549421e-38, encoded as 6.0975552e-05, while the larger smallest normal single correctly encoded as zero). All subnormal singles now round to signed zero, completing [#439](https://github.com/PJK/libcbor/pull/439), which fixed the same class of bug at the top of the half-precision range
+  - Values with magnitude in [2^-25, 2^-24) (about 2.98e-08 to 5.96e-08) now round to the smallest half-precision subnormal, 2^-24, instead of to zero, matching the round-half-away-from-zero rule used for the rest of the half-precision subnormal range
 
 0.15.0 (2026-11-15)
 ---------------------
