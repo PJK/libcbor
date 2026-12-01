@@ -67,6 +67,12 @@ sudo apt-get install libcbor-dev
 yum install libcbor-devel
 ```
 
+### openSUSE
+
+```bash
+sudo zypper install libcbor-devel
+```
+
 ### Include git repository using CMake
 
 See e.g. <https://github.com/inclavare-containers/librats/blob/master/cmake/LibCBOR.cmake>.

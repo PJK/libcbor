@@ -9,11 +9,17 @@ Pre-built Linux packages are available in most mainstream distributions
 
     apt-get install libcbor-dev
 
-**Fedora, openSUSE, etc.**:
+**Fedora**:
 
 .. code-block:: bash
 
     yum install libcbor-devel
+
+**openSUSE**:
+
+.. code-block:: bash
+
+    zypper install libcbor-devel
 
 
 **OS X** users can use `Homebrew <http://brew.sh/>`_:
