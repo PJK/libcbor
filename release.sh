@@ -54,6 +54,8 @@ set -x
 pushd doc
 make clean
 popd
+# Doxygen does not create missing parent directories of OUTPUT_DIRECTORY
+mkdir -p doc/build/doxygen
 doxygen
 cd doc
 make html
