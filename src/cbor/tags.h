@@ -118,6 +118,10 @@ extern "C" {
  * @return Reference to the new tag. Its reference count is initialized to one
  * (must be released using `cbor_decref`) and it points to a `NULL` item.
  * @return `NULL` if memory allocation fails.
+ *
+ * A tag with no item set is a valid item: it can be copied, compared,
+ * described, and freed. It cannot be serialized until an item is set with
+ * #cbor_tag_set_item; #cbor_serialize and #cbor_serialized_size return 0.
  */
 _CBOR_NODISCARD CBOR_EXPORT cbor_item_t* cbor_new_tag(uint64_t value);
 

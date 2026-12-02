@@ -478,6 +478,46 @@ static void test_serialize_tag_no_item(void** _state _CBOR_UNUSED) {
   cbor_decref(&item);
 }
 
+static void assert_serialization_fails(cbor_item_t* item) {
+  assert_size_equal(cbor_serialized_size(item), 0);
+  assert_size_equal(cbor_serialize(item, buffer, 512), 0);
+  unsigned char* alloc_buffer = buffer;
+  size_t alloc_size = 512;
+  assert_size_equal(cbor_serialize_alloc(item, &alloc_buffer, &alloc_size), 0);
+  assert_null(alloc_buffer);
+  assert_size_equal(alloc_size, 0);
+}
+
+static void test_serialize_nested_tag_no_item(void** _state _CBOR_UNUSED) {
+  cbor_item_t* item = cbor_new_tag(21);
+  assert_serialization_fails(item);
+  cbor_decref(&item);
+
+  item = cbor_build_tag(21, cbor_move(cbor_new_tag(22)));
+  assert_serialization_fails(item);
+  cbor_decref(&item);
+
+  item = cbor_new_indefinite_array();
+  assert_true(cbor_array_push(item, cbor_move(cbor_build_uint8(1))));
+  assert_true(cbor_array_push(item, cbor_move(cbor_new_tag(21))));
+  assert_serialization_fails(item);
+  cbor_decref(&item);
+
+  item = cbor_new_definite_map(1);
+  assert_true(cbor_map_add(
+      item, (struct cbor_pair){.key = cbor_move(cbor_build_uint8(1)),
+                               .value = cbor_move(cbor_new_tag(21))}));
+  assert_serialization_fails(item);
+  cbor_decref(&item);
+
+  item = cbor_new_indefinite_map();
+  assert_true(cbor_map_add(
+      item, (struct cbor_pair){.key = cbor_move(cbor_new_tag(21)),
+                               .value = cbor_move(cbor_build_uint8(1))}));
+  assert_serialization_fails(item);
+  cbor_decref(&item);
+}
+
 static void test_serialize_tags_no_space(void** _state _CBOR_UNUSED) {
   cbor_item_t* item = cbor_new_tag(21);
   cbor_item_t* one = cbor_build_uint8(1);
@@ -766,6 +806,7 @@ int main(void) {
       cmocka_unit_test(test_serialize_tags),
       cmocka_unit_test(test_serialized_size_tag_no_item),
       cmocka_unit_test(test_serialize_tag_no_item),
+      cmocka_unit_test(test_serialize_nested_tag_no_item),
       cmocka_unit_test(test_serialize_tags_no_space),
       cmocka_unit_test(test_serialize_half),
       cmocka_unit_test(test_serialize_single),

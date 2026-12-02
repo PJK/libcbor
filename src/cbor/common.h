@@ -467,6 +467,8 @@ CBOR_EXPORT cbor_item_t* cbor_move(cbor_item_t* item);
  *   *not* structurally equal.
  * - **Tag number**: tags with different tag numbers are *not* structurally
  * equal.
+ * - **Tagged item**: two tags with no item set are equal if their tag numbers
+ *   are, and a tag with no item set is never equal to one with an item.
  *
  * Runs in time linear in the encoded byte size of the items and performs no
  * additional memory allocations.
