@@ -164,6 +164,18 @@ static void test_set_item_replaces_previous(void** _state _CBOR_UNUSED) {
   cbor_decref(&tag);
 }
 
+static void test_set_item_to_same_item(void** _state _CBOR_UNUSED) {
+  cbor_item_t* item = cbor_build_uint8(1);
+  tag = cbor_build_tag(0, item);
+
+  // The tag is the only owner of the item it is set to
+  cbor_tag_set_item(tag, cbor_move(item));
+
+  assert_size_equal(cbor_refcount(item), 1);
+  assert_uint8(cbor_move(cbor_tag_item(tag)), 1);
+  cbor_decref(&tag);
+}
+
 static void test_tag_item_null(void** _state _CBOR_UNUSED) {
   tag = cbor_new_tag(0);
   assert_null(cbor_tag_item(tag));
@@ -281,6 +293,7 @@ int main(void) {
       cmocka_unit_test(test_build_tag),
       cmocka_unit_test(test_build_tag_failure),
       cmocka_unit_test(test_set_item_replaces_previous),
+      cmocka_unit_test(test_set_item_to_same_item),
       cmocka_unit_test(test_tag_item_null),
       cmocka_unit_test(test_move_null),
       cmocka_unit_test(test_tag_creation),

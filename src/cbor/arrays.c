@@ -43,9 +43,11 @@ bool cbor_array_replace(cbor_item_t* item, size_t index, cbor_item_t* value) {
   CBOR_ASSERT(cbor_isa_array(item));
   CBOR_ASSERT(value != NULL);
   if (index >= item->metadata.array_metadata.end_ptr) return false;
+  /* Incref first: value may be (owned by) the item being replaced */
+  cbor_incref(value);
   /* We cannot use cbor_array_get as that would increase the refcount */
   cbor_intermediate_decref(((cbor_item_t**)item->data)[index]);
-  ((cbor_item_t**)item->data)[index] = cbor_incref(value);
+  ((cbor_item_t**)item->data)[index] = value;
   return true;
 }
 
