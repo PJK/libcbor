@@ -161,6 +161,24 @@ static void test_array_replace(void** _state _CBOR_UNUSED) {
   cbor_decref(&array);
 }
 
+static void test_array_replace_aliasing(void** _state _CBOR_UNUSED) {
+  // [[1]], each item owned only by its parent
+  cbor_item_t* inner = cbor_new_definite_array(1);
+  assert_true(cbor_array_push(inner, cbor_move(cbor_build_uint8(1))));
+  cbor_item_t* array = cbor_new_definite_array(1);
+  assert_true(cbor_array_push(array, cbor_move(inner)));
+
+  // Replace an element with itself
+  assert_true(cbor_array_replace(array, 0, cbor_array_handle(array)[0]));
+  assert_size_equal(cbor_refcount(inner), 1);
+
+  // Replace an element with its own child: [[1]] -> [1]
+  assert_true(cbor_array_replace(array, 0, cbor_array_handle(inner)[0]));
+  assert_uint8(cbor_move(cbor_array_get(array, 0)), 1);
+
+  cbor_decref(&array);
+}
+
 static void test_array_push_overflow(void** _state _CBOR_UNUSED) {
   cbor_item_t* array = cbor_new_indefinite_array();
   cbor_item_t* one = cbor_build_uint8(1);
@@ -258,6 +276,7 @@ int main(void) {
       cmocka_unit_test(test_array_get_out_of_bounds),
       cmocka_unit_test(test_array_get_empty),
       cmocka_unit_test(test_array_replace),
+      cmocka_unit_test(test_array_replace_aliasing),
       cmocka_unit_test(test_array_push_overflow),
       cmocka_unit_test(test_array_creation),
       cmocka_unit_test(test_definite_array_zero_size_malloc_null),
