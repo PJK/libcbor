@@ -153,6 +153,45 @@ static void test_tag(void** _state _CBOR_UNUSED) {
   cbor_decref(&copy);
 }
 
+static void test_empty_tag(void** _state _CBOR_UNUSED) {
+  item = cbor_new_tag(10);
+
+  copy = cbor_copy(item);
+  assert_non_null(copy);
+  assert_true(cbor_isa_tag(copy));
+  assert_int_equal(cbor_tag_value(copy), 10);
+  assert_null(cbor_tag_item(copy));
+
+  cbor_decref(&item);
+  cbor_decref(&copy);
+}
+
+// Builds [_ tag(10), {tag(11): tag(12)}, tag(13, tag(14))], where tags 10, 11,
+// 12, and 14 have no item set.
+static cbor_item_t* build_nested_empty_tags(void) {
+  cbor_item_t* array = cbor_new_indefinite_array();
+  assert_true(cbor_array_push(array, cbor_move(cbor_new_tag(10))));
+  cbor_item_t* map = cbor_new_definite_map(1);
+  assert_true(cbor_map_add(
+      map, (struct cbor_pair){.key = cbor_move(cbor_new_tag(11)),
+                              .value = cbor_move(cbor_new_tag(12))}));
+  assert_true(cbor_array_push(array, cbor_move(map)));
+  assert_true(cbor_array_push(
+      array, cbor_move(cbor_build_tag(13, cbor_move(cbor_new_tag(14))))));
+  return array;
+}
+
+static void test_nested_empty_tags(void** _state _CBOR_UNUSED) {
+  item = build_nested_empty_tags();
+
+  copy = cbor_copy(item);
+  assert_non_null(copy);
+  assert_true(cbor_structurally_equal(item, copy));
+
+  cbor_decref(&item);
+  cbor_decref(&copy);
+}
+
 static void test_ctrls(void** _state _CBOR_UNUSED) {
   item = cbor_new_null();
   assert_true(cbor_is_null(copy = cbor_copy(item)));
@@ -513,6 +552,35 @@ static void test_definite_tag(void** _state _CBOR_UNUSED) {
   cbor_decref(&tmp);
 }
 
+static void test_definite_empty_tag(void** _state _CBOR_UNUSED) {
+  item = cbor_new_tag(10);
+
+  copy = cbor_copy_definite(item);
+  assert_non_null(copy);
+  assert_true(cbor_isa_tag(copy));
+  assert_int_equal(cbor_tag_value(copy), 10);
+  assert_null(cbor_tag_item(copy));
+
+  cbor_decref(&item);
+  cbor_decref(&copy);
+}
+
+static void test_definite_nested_empty_tags(void** _state _CBOR_UNUSED) {
+  item = build_nested_empty_tags();
+
+  copy = cbor_copy_definite(item);
+  assert_non_null(copy);
+  assert_true(cbor_array_is_definite(copy));
+  assert_size_equal(cbor_array_size(copy), cbor_array_size(item));
+  for (size_t i = 0; i < cbor_array_size(item); i++) {
+    assert_true(cbor_structurally_equal(cbor_array_handle(item)[i],
+                                        cbor_array_handle(copy)[i]));
+  }
+
+  cbor_decref(&item);
+  cbor_decref(&copy);
+}
+
 static void test_definite_tag_nested(void** _state _CBOR_UNUSED) {
   item = cbor_build_tag(10, cbor_move(cbor_new_indefinite_array()));
 
@@ -825,6 +893,37 @@ static void test_map_second_key_failure(void** _state _CBOR_UNUSED) {
   cbor_decref(&item);
 }
 
+static void test_empty_tag_alloc_failure(void** _state _CBOR_UNUSED) {
+  item = cbor_new_tag(1);
+
+  WITH_FAILING_MALLOC({ assert_null(cbor_copy(item)); });
+  assert_size_equal(cbor_refcount(item), 1);
+  WITH_FAILING_MALLOC({ assert_null(cbor_copy_definite(item)); });
+  assert_size_equal(cbor_refcount(item), 1);
+
+  cbor_decref(&item);
+}
+
+static void test_nested_empty_tag_alloc_failure(void** _state _CBOR_UNUSED) {
+  item = cbor_build_tag(1, cbor_move(cbor_new_tag(2)));
+
+  WITH_MOCK_MALLOC({ assert_null(cbor_copy(item)); }, 1,
+                   // Inner tag
+                   MALLOC_FAIL);
+  WITH_MOCK_MALLOC({ assert_null(cbor_copy(item)); }, 2,
+                   // Inner tag, outer tag
+                   MALLOC, MALLOC_FAIL);
+  WITH_MOCK_MALLOC({ assert_null(cbor_copy_definite(item)); }, 1,
+                   // Inner tag
+                   MALLOC_FAIL);
+  WITH_MOCK_MALLOC({ assert_null(cbor_copy_definite(item)); }, 2,
+                   // Inner tag, outer tag
+                   MALLOC, MALLOC_FAIL);
+  assert_size_equal(cbor_refcount(item), 1);
+
+  cbor_decref(&item);
+}
+
 static void test_tag_item_alloc_failure(void** _state _CBOR_UNUSED) {
   item = cbor_build_tag(1, cbor_move(cbor_build_uint8(42)));
 
@@ -858,6 +957,8 @@ int main(void) {
       cmocka_unit_test(test_def_map),
       cmocka_unit_test(test_indef_map),
       cmocka_unit_test(test_tag),
+      cmocka_unit_test(test_empty_tag),
+      cmocka_unit_test(test_nested_empty_tags),
       cmocka_unit_test(test_ctrls),
       cmocka_unit_test(test_floats),
       cmocka_unit_test(test_alloc_failure_simple),
@@ -882,6 +983,8 @@ int main(void) {
       cmocka_unit_test(test_map_value_alloc_failure),
       cmocka_unit_test(test_map_add_failure),
       cmocka_unit_test(test_map_second_key_failure),
+      cmocka_unit_test(test_empty_tag_alloc_failure),
+      cmocka_unit_test(test_nested_empty_tag_alloc_failure),
       cmocka_unit_test(test_tag_item_alloc_failure),
       cmocka_unit_test(test_tag_alloc_failure),
       cmocka_unit_test(test_definite_uints),
@@ -908,6 +1011,8 @@ int main(void) {
       cmocka_unit_test(test_definite_map_key_alloc_failure),
       cmocka_unit_test(test_definite_map_value_alloc_failure),
       cmocka_unit_test(test_definite_tag),
+      cmocka_unit_test(test_definite_empty_tag),
+      cmocka_unit_test(test_definite_nested_empty_tags),
       cmocka_unit_test(test_definite_tag_nested),
       cmocka_unit_test(test_definite_tag_alloc_failure),
       cmocka_unit_test(test_definite_ctrls),

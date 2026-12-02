@@ -15,6 +15,14 @@ considers it invalid. Applications that rely on a tag's meaning should check
 the type of :func:`cbor_tag_item` themselves. See :ref:`decoder-validity` for
 the general policy.
 
+A tag created with :func:`cbor_new_tag` has no tagged item until
+:func:`cbor_tag_set_item` is called, and :func:`cbor_tag_item` returns ``NULL``
+in the meantime. Such a tag is a valid item that can be copied, compared,
+described, and freed, but it is not a complete CBOR data item: RFC 8949 requires
+every tag to enclose exactly one item, so :func:`cbor_serialize` and
+:func:`cbor_serialized_size` return 0 for it and for any item that contains it.
+The decoders never produce tags without an item.
+
 ==================================  ======================================================
 Corresponding :type:`cbor_type`     ``CBOR_TYPE_TAG``
 Number of allocations               One plus any manipulations with the data

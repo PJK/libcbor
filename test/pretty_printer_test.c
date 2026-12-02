@@ -186,6 +186,29 @@ static void test_tag(void** _state _CBOR_UNUSED) {
   cbor_decref(&item);
 }
 
+static void test_empty_tag(void** _state _CBOR_UNUSED) {
+  cbor_item_t* item = cbor_new_tag(42);
+  assert_describe_result(item,
+                         "[CBOR_TYPE_TAG] Value: 42\n"
+                         "    No tagged item\n");
+  cbor_decref(&item);
+}
+
+static void test_nested_empty_tags(void** _state _CBOR_UNUSED) {
+  cbor_item_t* item = cbor_new_definite_array(2);
+  assert_true(cbor_array_push(item, cbor_move(cbor_new_tag(1))));
+  assert_true(cbor_array_push(
+      item, cbor_move(cbor_build_tag(2, cbor_move(cbor_new_tag(3))))));
+  assert_describe_result(item,
+                         "[CBOR_TYPE_ARRAY] Definite, Size: 2, Contents:\n"
+                         "    [CBOR_TYPE_TAG] Value: 1\n"
+                         "        No tagged item\n"
+                         "    [CBOR_TYPE_TAG] Value: 2\n"
+                         "        [CBOR_TYPE_TAG] Value: 3\n"
+                         "            No tagged item\n");
+  cbor_decref(&item);
+}
+
 static void test_floats(void** _state _CBOR_UNUSED) {
   cbor_item_t* item = cbor_new_indefinite_array();
   assert_true(cbor_array_push(item, cbor_move(cbor_build_bool(true))));
@@ -222,6 +245,8 @@ int main(void) {
       cmocka_unit_test(test_definite_map),
       cmocka_unit_test(test_indefinite_map),
       cmocka_unit_test(test_tag),
+      cmocka_unit_test(test_empty_tag),
+      cmocka_unit_test(test_nested_empty_tags),
       cmocka_unit_test(test_floats),
   };
   return cmocka_run_group_tests(tests, NULL, NULL);
