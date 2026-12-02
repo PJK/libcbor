@@ -61,10 +61,10 @@ sudo add-apt-repository universe
 sudo apt-get install libcbor-dev
 ```
 
-### Fedora & RPM friends
+### Fedora
 
 ```bash
-yum install libcbor-devel
+sudo yum install libcbor-devel
 ```
 
 ### openSUSE
