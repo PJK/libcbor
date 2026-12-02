@@ -27,7 +27,7 @@ Community contributions are welcome as long as they align with the [project prio
 
 ## Performance
 
-If a change may affect performance, compare it against `master` with [`bench/compare.sh`](bench/README.md) and include the report in the PR. Explain any increase in allocations.
+CI compares every PR that touches the library against `master` with [`bench/compare.sh`](bench/README.md) and posts the report on the PR. It fails on a regression: if the cost is intended, explain it in the PR, and a maintainer adds the `performance-accepted` label. Explain any increase in allocations. To measure before opening a PR, run `bench/compare.sh` locally.
 
 ## Interactions
 

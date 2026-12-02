@@ -45,6 +45,21 @@ docker run --rm -v "$PWD":/src -w /src ubuntu:24.04 bash -c \
 Only compare results measured with the same compiler, libc, and
 architecture. The report states its configuration.
 
+## In CI
+
+Every PR that touches `src/`, the CMake files or `bench/` is compared
+against the branch it merges into by
+[`bench.yml`](../.github/workflows/bench.yml). The report is posted as a
+comment on the PR, updated on each push, and in the job summary.
+
+The check fails on a ❌ regression. If the cost is intended, explain it in
+the PR; a maintainer then adds the `performance-accepted` label, which
+reruns the comparison and passes the check. ⚠️ warnings never fail it.
+
+The comparison runs the PR merged into its base, so changes on the base
+branch since the PR was opened do not show up in the report. Both sides are
+built and measured in the same job, with the same compiler.
+
 ## Running the harness directly
 
 ```bash
