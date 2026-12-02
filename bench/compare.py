@@ -19,9 +19,12 @@ SIZE_WARN = 1.0
 # Allocation and reallocation counts are exact: any increase is a regression.
 COUNT_METRICS = ("allocs", "reallocs")
 # Requested and peak bytes are exact too, but small increases are often an
-# accepted cost of a struct change, so they only fail above this, in percent.
+# accepted cost of a struct change. They fail above BYTES_FAIL and warn above
+# BYTES_WARN, in percent, so that a few bytes more per load (+0.01%) don't
+# bury the changes that matter.
 BYTE_METRICS = ("alloc_bytes", "peak_bytes")
 BYTES_FAIL = 1.0
+BYTES_WARN = 0.1
 ALLOC_METRICS = COUNT_METRICS + BYTE_METRICS
 # Metric order in the report. Unknown metrics follow, in file order.
 METRIC_ORDER = ("instructions",) + ALLOC_METRICS + (
@@ -82,9 +85,9 @@ def classify(metric, base, head):
     if metric in BYTE_METRICS:
         if change > BYTES_FAIL:
             return REGRESSION
-        if head > base:
+        if change > BYTES_WARN:
             return WARNING
-        if head < base:
+        if change < -BYTES_WARN:
             return IMPROVEMENT
         return SAME
     if metric == "text_bytes":
@@ -167,7 +170,7 @@ def main():
     print(
         f"- Thresholds: instructions ❌ above +{INSTRUCTIONS_FAIL}%, "
         f"⚠️ above +{INSTRUCTIONS_WARN}%; allocation counts ❌ on any increase; "
-        f"allocated bytes ❌ above +{BYTES_FAIL}%, ⚠️ on any increase; "
+        f"allocated bytes ❌ above +{BYTES_FAIL}%, ⚠️ above +{BYTES_WARN}%; "
         f"library size ⚠️ above +{SIZE_WARN}%; wall-clock time is not judged"
     )
     print()

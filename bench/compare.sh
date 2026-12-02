@@ -216,15 +216,27 @@ build_side head "$HEAD_SRC"
 measure_side base
 measure_side head
 
+# "REF (abc1234)", or just "abc1234" when REF is already a commit hash.
+ref_label() {
+  local ref=$1 full short
+  full=$(git -C "$REPO" rev-parse --verify "$ref^{commit}")
+  short=$(git -C "$REPO" rev-parse --short "$full")
+  if [[ "$full" == "$ref"* ]]; then
+    echo "$short"
+  else
+    echo "$ref ($short)"
+  fi
+}
+
 if [[ -n "$HEAD" ]]; then
-  HEAD_LABEL="$HEAD ($(git -C "$REPO" rev-parse --short "$HEAD"))"
+  HEAD_LABEL=$(ref_label "$HEAD")
 elif ! git -C "$REPO" diff --quiet HEAD; then
   HEAD_LABEL="working tree ($(git -C "$REPO" rev-parse --short HEAD) + changes)"
 else
   HEAD_LABEL="working tree ($(git -C "$REPO" rev-parse --short HEAD))"
 fi
 python3 "$BENCH_DIR/compare.py" $FAIL \
-  --base-label "$BASE ($(git -C "$REPO" rev-parse --short "$BASE"))" \
+  --base-label "$(ref_label "$BASE")" \
   --head-label "$HEAD_LABEL" \
   --config "$MODE, $([[ $SHARED == ON ]] && echo shared || echo static), LTO $LTO, $(compiler_version)" \
   "$WORK/results-base.tsv" "$WORK/results-head.tsv" | tee "$WORK/report.md"
