@@ -1,0 +1,103 @@
+# Compares the PR against the branch it merges into with bench/compare.sh and
+# fails on a regression (see the thresholds in bench/compare.py). Adding the
+# `performance-accepted` label accepts the reported cost and turns the check
+# green; explain the cost in the PR first.
+#
+# This workflow runs the PR's code with a read-only token, so it cannot
+# comment. It uploads the report, and bench-comment.yml posts it.
+name: Performance regression check
+on:
+  pull_request:
+    # Any label change reruns the comparison, also for unrelated labels:
+    # skipping those would replace the last result with "skipped" and hide a
+    # regression.
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+    paths:
+      - "src/**"
+      - "CMakeLists.txt"
+      - "CMakeModules/**"
+      - "bench/**"
+      - ".github/workflows/bench.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bench-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  compare:
+    # Pinned so that a runner image update doesn't change the toolchain under
+    # a running comparison. Both sides are built in the same job anyway.
+    runs-on: ubuntu-24.04
+    steps:
+      # The merge of the PR into its base branch. Its first parent is the base
+      # it is compared against, so the report shows only the PR's changes.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Install valgrind
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y valgrind
+
+      - name: Compare
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          PR: ${{ github.event.pull_request.number }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # Named branches give the report readable labels.
+          git branch -f "$BASE_REF" HEAD^1
+          git branch -f "pr-$PR" HEAD
+          mkdir -p "$RUNNER_TEMP/bench"
+          bench/compare.sh --base "$BASE_REF" --head "pr-$PR" \
+            --out "$RUNNER_TEMP/bench" >"$RUNNER_TEMP/bench/report.md"
+          if python3 bench/compare.py --fail "$RUNNER_TEMP/bench/results-base.tsv" \
+              "$RUNNER_TEMP/bench/results-head.tsv" >/dev/null; then
+            echo "regression=false" >>"$GITHUB_ENV"
+          else
+            echo "regression=true" >>"$GITHUB_ENV"
+          fi
+          echo "PR head ${PR_HEAD::7}, merged into $BASE_REF for the comparison." \
+            >"$RUNNER_TEMP/bench/note.md"
+
+      - name: Write the report
+        env:
+          ACCEPTED: ${{ contains(github.event.pull_request.labels.*.name, 'performance-accepted') }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          out="$RUNNER_TEMP/bench/comment"
+          mkdir -p "$out"
+          {
+            if [[ "$regression" == true && "$ACCEPTED" == true ]]; then
+              echo "**Performance regression accepted** with the \`performance-accepted\` label."
+            elif [[ "$regression" == true ]]; then
+              echo "**Performance regression.** If the cost is intended, explain it in the PR and add the \`performance-accepted\` label."
+            else
+              echo "**No performance regressions.**"
+            fi
+            echo
+            cat "$RUNNER_TEMP/bench/note.md"
+            echo
+            # Starts with "## libcbor benchmark comparison".
+            cat "$RUNNER_TEMP/bench/report.md"
+          } >"$out/report.md"
+          echo "$PR" >"$out/pr"
+          cat "$out/report.md" >>"$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bench-report
+          path: ${{ runner.temp }}/bench/comment/
+          retention-days: 7
+
+      - name: Fail on an unaccepted regression
+        if: >-
+          env.regression == 'true'
+          && !contains(github.event.pull_request.labels.*.name, 'performance-accepted')
+        run: |
+          echo "::error::Performance regression; see the job summary. Add the performance-accepted label if the cost is intended."
+          exit 1

@@ -1,0 +1,78 @@
+# Posts the report of bench.yml as a comment on the PR, and updates that
+# comment on later runs.
+#
+# workflow_run runs in the base repository with a token that can comment,
+# also for PRs from forks. It must never check out or run the PR's code: the
+# report comes from a run of the PR's code, so it is only posted as text.
+name: Performance report comment
+on:
+  workflow_run:
+    workflows: ["Performance regression check"]
+    types: [completed]
+
+permissions:
+  actions: read
+  pull-requests: write
+
+jobs:
+  comment:
+    if: >-
+      github.event.workflow_run.event == 'pull_request'
+      && (github.event.workflow_run.conclusion == 'success'
+          || github.event.workflow_run.conclusion == 'failure')
+    runs-on: ubuntu-24.04
+    steps:
+      # Missing if the comparison failed before writing a report.
+      - id: download
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: bench-report
+          path: report
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      - if: steps.download.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          pr=$(cat report/pr)
+          if [[ ! "$pr" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid PR number in the report"
+            exit 1
+          fi
+          # The PR number comes from the PR's own run. Only comment on the PR
+          # that run built, and only while it is still at that commit; a
+          # newer run will post its own report.
+          actual=$(gh api "repos/$REPO/pulls/$pr" --jq .head.sha)
+          if [[ "$actual" != "$HEAD_SHA" ]]; then
+            echo "PR #$pr is at $actual, not $HEAD_SHA; not commenting"
+            exit 0
+          fi
+
+          marker='<!-- libcbor-bench-report -->'
+          # GitHub limits comments to 65536 characters.
+          python3 -I - report/report.md "$marker" >body.md <<'EOF'
+          import sys
+          path, marker = sys.argv[1], sys.argv[2]
+          text = open(path, encoding="utf-8", errors="replace").read()
+          limit = 60000
+          if len(text) > limit:
+              text = text[: text.rfind("\n", 0, limit)]
+              text += "\n\n*Report truncated; the job summary has all of it.*\n"
+          print(marker)
+          print(text)
+          EOF
+
+          id=$(gh api --paginate "repos/$REPO/issues/$pr/comments" --jq \
+            ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id" |
+            head -n 1)
+          if [[ -n "$id" ]]; then
+            gh api -X PATCH "repos/$REPO/issues/comments/$id" -F body=@body.md >/dev/null
+            echo "Updated comment $id on PR #$pr"
+          else
+            gh api -X POST "repos/$REPO/issues/$pr/comments" -F body=@body.md >/dev/null
+            echo "Commented on PR #$pr"
+          fi
