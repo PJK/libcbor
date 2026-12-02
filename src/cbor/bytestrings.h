@@ -21,10 +21,8 @@ extern "C" {
 
 /** Returns the length of the binary data
  *
- * For definite byte strings only
- *
- * @param item a definite bytestring
- * @return length of the binary data. Zero if no chunk has been attached yet
+ * @param item A definite byte string
+ * @return Length of the binary data in bytes
  */
 _CBOR_NODISCARD
 CBOR_EXPORT size_t cbor_bytestring_length(const cbor_item_t* item);
@@ -47,8 +45,8 @@ CBOR_EXPORT bool cbor_bytestring_is_indefinite(const cbor_item_t* item);
 
 /** Get the handle to the binary data
  *
- * Definite items only. Modifying the data is allowed. In that case, the caller
- * takes responsibility for the effect on items this item might be a part of
+ * The data may be modified in place. The caller is then responsible for the
+ * effect on items that contain this one.
  *
  * @param item A definite byte string
  * @return The address of the underlying binary data
@@ -97,7 +95,7 @@ CBOR_EXPORT cbor_item_t** cbor_bytestring_chunks_handle(
 
 /** Get the number of chunks this string consist of
  *
- * @param item A indefinite bytestring
+ * @param item An indefinite byte string
  * @return The chunk count. 0 for freshly created items.
  */
 _CBOR_NODISCARD

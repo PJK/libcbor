@@ -9,11 +9,13 @@
 
 size_t cbor_bytestring_length(const cbor_item_t* item) {
   CBOR_ASSERT(cbor_isa_bytestring(item));
+  CBOR_ASSERT(cbor_bytestring_is_definite(item));
   return item->metadata.bytestring_metadata.length;
 }
 
 unsigned char* cbor_bytestring_handle(const cbor_item_t* item) {
   CBOR_ASSERT(cbor_isa_bytestring(item));
+  CBOR_ASSERT(cbor_bytestring_is_definite(item));
   return item->data;
 }
 

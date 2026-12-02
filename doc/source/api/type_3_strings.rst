@@ -22,13 +22,11 @@ error. In line with the policy described in :ref:`decoder-validity`,
 reject strings that are not valid UTF-8 — the item is built as-is and
 the raw bytes are available through :func:`cbor_string_handle`.
 
-Instead, the encoding is checked when a definite string is created or
-its data is set, and the result is exposed through
-:func:`cbor_string_codepoint_count`, which returns ``0`` for a string whose
-data is not valid UTF-8. Note that an empty string also has ``0`` codepoints,
-so a non-zero :func:`cbor_string_length` must be checked as well to tell the
-two cases apart. Applications that require valid UTF-8 should check this after
-decoding:
+Instead, the encoding is checked when a definite string is created or its
+data is set, and :func:`cbor_string_codepoint_count` returns ``0`` for a string
+that is not valid UTF-8. An empty string also has ``0`` codepoints, so check
+that the string is non-empty to tell the two apart. Applications that require
+valid UTF-8 should check this after decoding:
 
 .. code-block:: c
 
@@ -37,12 +35,12 @@ decoding:
       // Not valid UTF-8, handle according to your protocol's requirements
     }
 
-For indefinite-length strings, :func:`cbor_string_codepoint_count` returns the
-sum of the current chunks' counts. Empty and invalid chunks both contribute
-zero, so this aggregate is not sufficient for validation. Check each chunk from
-:func:`cbor_string_chunks_handle` individually. Note that per RFC 8949, every
-chunk must be valid UTF-8 on its own; a multibyte codepoint must not be split
-across chunks.
+RFC 8949 requires each chunk of an indefinite-length string to be valid UTF-8
+on its own (a codepoint must not be split across chunks), so such a string is
+valid exactly when all of its chunks are. For an indefinite-length string,
+:func:`cbor_string_codepoint_count` returns the sum of its chunks' counts, or
+``0`` if any chunk is not valid UTF-8. The string is invalid if the count is
+``0`` and at least one chunk is non-empty.
 
 .. note::
 

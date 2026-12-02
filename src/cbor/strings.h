@@ -19,26 +19,26 @@ extern "C" {
  * ============================================================================
  */
 
-/** Returns the length of the underlying string in bytes
+/** Returns the length of the string in bytes
  *
- * There can be fewer unicode character than bytes (see
- * `cbor_string_codepoint_count`). For definite strings only.
+ * Larger than `cbor_string_codepoint_count` if the string has multibyte
+ * codepoints.
  *
- * @param item a definite string
- * @return length of the string. Zero if no chunk has been attached yet
+ * @param item A definite string
+ * @return Length of the string in bytes
  */
 _CBOR_NODISCARD CBOR_EXPORT size_t cbor_string_length(const cbor_item_t* item);
 
-/** The number of codepoints in this string
+/** Returns the number of codepoints in the string
  *
- * Might differ from `cbor_string_length` if there are multibyte codepoints.
- * For definite strings, returns 0 if the data is not valid UTF-8. For
- * indefinite strings, returns the sum of the current chunks' codepoint counts;
- * empty or invalid UTF-8 chunks contribute zero, so inspect each chunk to
- * distinguish them. Returns 0 if the sum would overflow.
+ * For a definite string, the count is computed when its data is set. For an
+ * indefinite string, it is the sum over its chunks, computed on each call in
+ * time linear in the number of chunks.
  *
  * @param item A string
- * @return The number of codepoints in this string
+ * @return The number of codepoints
+ * @return 0 if the string is empty, if it is not valid UTF-8 (for an
+ * indefinite string: if any chunk is not), or if the sum overflows `size_t`
  */
 _CBOR_NODISCARD CBOR_EXPORT size_t
 cbor_string_codepoint_count(const cbor_item_t* item);
@@ -61,8 +61,9 @@ _CBOR_NODISCARD CBOR_EXPORT bool cbor_string_is_indefinite(
 
 /** Get the handle to the underlying string
  *
- * Definite items only. Modifying the data is allowed. In that case, the caller
- * takes responsibility for the effect on items this item might be a part of
+ * The data may be modified in place. The caller is then responsible for the
+ * effect on items that contain this one, and the codepoint count is not
+ * updated; use `cbor_string_set_handle` to replace the data instead.
  *
  * @param item A definite string
  * @return The address of the underlying string.
@@ -118,7 +119,7 @@ _CBOR_NODISCARD CBOR_EXPORT cbor_item_t** cbor_string_chunks_handle(
 
 /** Get the number of chunks this string consist of
  *
- * @param item A indefinite string
+ * @param item An indefinite string
  * @return The chunk count. 0 for freshly created items.
  */
 _CBOR_NODISCARD CBOR_EXPORT size_t
