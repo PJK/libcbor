@@ -245,7 +245,6 @@ static void test_short_indef(void** _state _CBOR_UNUSED) {
   assert_non_null(bs);
   assert_true(cbor_typeof(bs) == CBOR_TYPE_BYTESTRING);
   assert_true(cbor_isa_bytestring(bs));
-  assert_true(cbor_bytestring_length(bs) == 0);
   assert_true(cbor_bytestring_is_indefinite(bs));
   assert_true(cbor_bytestring_chunk_count(bs) == 1);
   assert_true(res.read == 5);
@@ -269,7 +268,6 @@ static void test_two_indef(void** _state _CBOR_UNUSED) {
   assert_size_equal(1, cbor_refcount(bs));
   assert_true(cbor_typeof(bs) == CBOR_TYPE_BYTESTRING);
   assert_true(cbor_isa_bytestring(bs));
-  assert_true(cbor_bytestring_length(bs) == 0);
   assert_true(cbor_bytestring_is_indefinite(bs));
   assert_true(cbor_bytestring_chunk_count(bs) == 2);
   assert_true(res.read == 8);

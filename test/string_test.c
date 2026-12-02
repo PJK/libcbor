@@ -204,9 +204,9 @@ static void test_short_indef_string(void** _state _CBOR_UNUSED) {
   assert_non_null(string);
   assert_true(cbor_typeof(string) == CBOR_TYPE_STRING);
   assert_true(cbor_isa_string(string));
-  assert_true(cbor_string_length(string) == 0);
   assert_true(cbor_string_is_indefinite(string));
   assert_true(cbor_string_chunk_count(string) == 1);
+  assert_size_equal(cbor_string_codepoint_count(string), 1);
   assert_true(res.read == 5);
   assert_true(cbor_isa_string(cbor_string_chunks_handle(string)[0]));
   assert_true(cbor_string_length(cbor_string_chunks_handle(string)[0]) == 1);
@@ -300,6 +300,78 @@ static void test_string_zero_length_malloc_null(void** _state _CBOR_UNUSED) {
   });
 }
 
+static cbor_item_t* build_invalid_string(void) {
+  cbor_item_t* invalid = cbor_new_definite_string();
+  unsigned char* data = malloc(1);
+  assert_non_null(data);
+  *data = 0xC5;  // Lead byte of a two-byte sequence
+  cbor_string_set_handle(invalid, data, 1);
+  assert_size_equal(cbor_string_codepoint_count(invalid), 0);
+  return invalid;
+}
+
+static void test_indefinite_codepoint_count(void** _state _CBOR_UNUSED) {
+  cbor_item_t* indef = cbor_new_indefinite_string();
+  assert_size_equal(cbor_string_codepoint_count(indef), 0);
+
+  assert_true(cbor_string_add_chunk(indef, cbor_move(cbor_build_string(""))));
+  assert_size_equal(cbor_string_codepoint_count(indef), 0);
+
+  assert_true(cbor_string_add_chunk(
+      indef, cbor_move(cbor_build_string("h\xc3\xa9llo"))));
+  assert_size_equal(cbor_string_codepoint_count(indef), 5);
+  assert_true(
+      cbor_string_add_chunk(indef, cbor_move(cbor_build_string(" world"))));
+  assert_size_equal(cbor_string_codepoint_count(indef), 11);
+
+  cbor_item_t* copy = cbor_copy(indef);
+  assert_size_equal(cbor_string_codepoint_count(copy), 11);
+  cbor_decref(&copy);
+  copy = cbor_copy_definite(indef);
+  assert_true(cbor_string_is_definite(copy));
+  assert_size_equal(cbor_string_codepoint_count(copy), 11);
+  cbor_decref(&copy);
+
+  cbor_decref(&indef);
+}
+
+static void test_indefinite_codepoint_count_invalid_chunk(
+    void** _state _CBOR_UNUSED) {
+  cbor_item_t* indef = cbor_new_indefinite_string();
+  assert_true(cbor_string_add_chunk(indef, cbor_move(cbor_build_string("a"))));
+  assert_true(cbor_string_add_chunk(indef, cbor_move(build_invalid_string())));
+  assert_true(cbor_string_add_chunk(indef, cbor_move(cbor_build_string("b"))));
+  assert_size_equal(cbor_string_codepoint_count(indef), 0);
+  cbor_decref(&indef);
+
+  // Decoded: "a" followed by the invalid chunk 0xC5
+  unsigned char data[] = {0x7F, 0x61, 0x61, 0x61, 0xC5, 0xFF};
+  indef = cbor_load(data, sizeof(data), &res);
+  assert_non_null(indef);
+  assert_true(cbor_string_is_indefinite(indef));
+  assert_size_equal(cbor_string_codepoint_count(indef), 0);
+  cbor_decref(&indef);
+}
+
+// The count reflects the chunks' current data, not the data at insertion
+static void test_indefinite_codepoint_count_chunk_modified(
+    void** _state _CBOR_UNUSED) {
+  cbor_item_t* indef = cbor_new_indefinite_string();
+  cbor_item_t* chunk = cbor_build_string("h\xc3\xa9llo");
+  assert_true(cbor_string_add_chunk(indef, chunk));
+  assert_size_equal(cbor_string_codepoint_count(indef), 5);
+
+  unsigned char* data = malloc(3);
+  assert_non_null(data);
+  memcpy(data, "abc", 3);
+  free(cbor_string_handle(chunk));
+  cbor_string_set_handle(chunk, data, 3);
+  assert_size_equal(cbor_string_codepoint_count(indef), 3);
+
+  cbor_decref(&chunk);
+  cbor_decref(&indef);
+}
+
 static void test_string_add_chunk(void** _state _CBOR_UNUSED) {
   WITH_MOCK_MALLOC(
       {
@@ -316,6 +388,24 @@ static void test_string_add_chunk(void** _state _CBOR_UNUSED) {
         cbor_decref(&string);
       },
       5, MALLOC, MALLOC, MALLOC, MALLOC, REALLOC_FAIL);
+}
+
+static void test_indefinite_codepoint_count_overflow(
+    void** _state _CBOR_UNUSED) {
+  cbor_item_t* indef = cbor_new_indefinite_string();
+  cbor_item_t* chunk = cbor_build_string("a");
+  assert_true(cbor_string_add_chunk(indef, chunk));
+  assert_true(cbor_string_add_chunk(indef, chunk));
+
+  // Unreachable with real data on 64-bit platforms, so fake a huge chunk
+  chunk->metadata.string_metadata.length = SIZE_MAX;
+  chunk->metadata.string_metadata.codepoint_count = SIZE_MAX;
+  assert_size_equal(cbor_string_codepoint_count(indef), 0);
+
+  chunk->metadata.string_metadata.length = 1;
+  chunk->metadata.string_metadata.codepoint_count = 1;
+  cbor_decref(&chunk);
+  cbor_decref(&indef);
 }
 
 static void test_add_chunk_reallocation_overflow(void** _state _CBOR_UNUSED) {
@@ -397,7 +487,11 @@ int main(void) {
       cmocka_unit_test(test_inline_creation),
       cmocka_unit_test(test_string_creation),
       cmocka_unit_test(test_string_zero_length_malloc_null),
+      cmocka_unit_test(test_indefinite_codepoint_count),
+      cmocka_unit_test(test_indefinite_codepoint_count_invalid_chunk),
+      cmocka_unit_test(test_indefinite_codepoint_count_chunk_modified),
       cmocka_unit_test(test_string_add_chunk),
+      cmocka_unit_test(test_indefinite_codepoint_count_overflow),
       cmocka_unit_test(test_add_chunk_reallocation_overflow),
       cmocka_unit_test(test_set_handle),
       cmocka_unit_test(test_set_handle_multibyte_codepoint),

@@ -62,7 +62,6 @@ static void test_builder_byte_string_callback_append(
   assert_size_equal(cbor_refcount(bytestring), 1);
   assert_true(cbor_typeof(bytestring) == CBOR_TYPE_BYTESTRING);
   assert_true(cbor_isa_bytestring(bytestring));
-  assert_size_equal(cbor_bytestring_length(bytestring), 0);
   assert_true(cbor_bytestring_is_indefinite(bytestring));
   assert_size_equal(cbor_bytestring_chunk_count(bytestring), 1);
 
@@ -105,7 +104,6 @@ static void test_builder_byte_string_callback_append_alloc_failure(
   assert_size_equal(cbor_refcount(bytestring), 1);
   assert_true(cbor_typeof(bytestring) == CBOR_TYPE_BYTESTRING);
   assert_true(cbor_isa_bytestring(bytestring));
-  assert_size_equal(cbor_bytestring_length(bytestring), 0);
   assert_true(cbor_bytestring_is_indefinite(bytestring));
   assert_size_equal(cbor_bytestring_chunk_count(bytestring), 0);
 
@@ -140,7 +138,6 @@ static void test_builder_byte_string_callback_append_item_alloc_failure(
   assert_size_equal(cbor_refcount(bytestring), 1);
   assert_true(cbor_typeof(bytestring) == CBOR_TYPE_BYTESTRING);
   assert_true(cbor_isa_bytestring(bytestring));
-  assert_size_equal(cbor_bytestring_length(bytestring), 0);
   assert_true(cbor_bytestring_is_indefinite(bytestring));
   assert_size_equal(cbor_bytestring_chunk_count(bytestring), 0);
 
@@ -175,7 +172,6 @@ static void test_builder_byte_string_callback_append_parent_alloc_failure(
   assert_size_equal(cbor_refcount(bytestring), 1);
   assert_true(cbor_typeof(bytestring) == CBOR_TYPE_BYTESTRING);
   assert_true(cbor_isa_bytestring(bytestring));
-  assert_size_equal(cbor_bytestring_length(bytestring), 0);
   assert_true(cbor_bytestring_is_indefinite(bytestring));
   assert_size_equal(cbor_bytestring_chunk_count(bytestring), 0);
 
@@ -205,7 +201,6 @@ static void test_builder_string_callback_append(void** _state _CBOR_UNUSED) {
   cbor_item_t* string = stack.top->item;
   assert_size_equal(cbor_refcount(string), 1);
   assert_true(cbor_isa_string(string));
-  assert_size_equal(cbor_string_length(string), 0);
   assert_true(cbor_string_is_indefinite(string));
   assert_size_equal(cbor_string_chunk_count(string), 1);
 
@@ -247,7 +242,6 @@ static void test_builder_string_callback_append_alloc_failure(
   assert_size_equal(cbor_refcount(string), 1);
   assert_true(cbor_typeof(string) == CBOR_TYPE_STRING);
   assert_true(cbor_isa_string(string));
-  assert_size_equal(cbor_string_length(string), 0);
   assert_true(cbor_string_is_indefinite(string));
   assert_size_equal(cbor_string_chunk_count(string), 0);
 
@@ -281,7 +275,6 @@ static void test_builder_string_callback_append_item_alloc_failure(
   assert_size_equal(cbor_refcount(string), 1);
   assert_true(cbor_typeof(string) == CBOR_TYPE_STRING);
   assert_true(cbor_isa_string(string));
-  assert_size_equal(cbor_string_length(string), 0);
   assert_true(cbor_string_is_indefinite(string));
   assert_size_equal(cbor_string_chunk_count(string), 0);
 
@@ -315,7 +308,6 @@ static void test_builder_string_callback_append_parent_alloc_failure(
   assert_size_equal(cbor_refcount(string), 1);
   assert_true(cbor_typeof(string) == CBOR_TYPE_STRING);
   assert_true(cbor_isa_string(string));
-  assert_size_equal(cbor_string_length(string), 0);
   assert_true(cbor_string_is_indefinite(string));
   assert_size_equal(cbor_string_chunk_count(string), 0);
 

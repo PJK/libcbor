@@ -119,17 +119,35 @@ bool cbor_string_add_chunk(cbor_item_t* item, cbor_item_t* chunk) {
 
 size_t cbor_string_length(const cbor_item_t* item) {
   CBOR_ASSERT(cbor_isa_string(item));
+  CBOR_ASSERT(cbor_string_is_definite(item));
   return item->metadata.string_metadata.length;
 }
 
 unsigned char* cbor_string_handle(const cbor_item_t* item) {
   CBOR_ASSERT(cbor_isa_string(item));
+  CBOR_ASSERT(cbor_string_is_definite(item));
   return item->data;
 }
 
 size_t cbor_string_codepoint_count(const cbor_item_t* item) {
   CBOR_ASSERT(cbor_isa_string(item));
-  return item->metadata.string_metadata.codepoint_count;
+  if (cbor_string_is_definite(item)) {
+    return item->metadata.string_metadata.codepoint_count;
+  }
+
+  // Each chunk must be valid UTF-8 on its own (RFC 8949 Section 3.2.3), so the
+  // string is valid exactly when all of its chunks are.
+  size_t codepoint_count = 0;
+  cbor_item_t** chunks = cbor_string_chunks_handle(item);
+  for (size_t i = 0; i < cbor_string_chunk_count(item); i++) {
+    const struct _cbor_string_metadata* chunk =
+        &chunks[i]->metadata.string_metadata;
+    // Only an invalid non-empty chunk has no codepoints
+    if (chunk->length > 0 && chunk->codepoint_count == 0) return 0;
+    if (!_cbor_safe_to_add(codepoint_count, chunk->codepoint_count)) return 0;
+    codepoint_count += chunk->codepoint_count;
+  }
+  return codepoint_count;
 }
 
 bool cbor_string_is_definite(const cbor_item_t* item) {
