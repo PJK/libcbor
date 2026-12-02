@@ -78,6 +78,10 @@ A handful of configuration flags can be passed to `cmake`. The following table l
      - Build examples
      - ``ON``
      - ``ON``, ``OFF``
+   * - ``WITH_BENCHMARKS``
+     - Build the benchmark harness in ``bench/`` (POSIX only; see `bench/README.md <https://github.com/PJK/libcbor/blob/master/bench/README.md>`_)
+     - ``OFF``
+     - ``ON``, ``OFF``
    * - ``COVERAGE``
      - Generate test coverage instrumentation
      - ``OFF``
