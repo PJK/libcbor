@@ -32,6 +32,21 @@
 static size_t allocated_bytes = 0;
 
 /*
+ * Bytes still available in the budget.
+ *
+ * The subtraction has to saturate: a request is checked against the budget
+ * before it is made, but charged at the size the allocator actually reserved,
+ * which may be rounded up. One admitted allocation whose rounding slack is
+ * larger than the remaining budget therefore leaves allocated_bytes above
+ * MAX_TOTAL_SIZE, and a plain MAX_TOTAL_SIZE - allocated_bytes would wrap
+ * around to a huge value, lifting the cap for the rest of the program.
+ */
+static size_t budget_left(void) {
+  if (allocated_bytes >= MAX_TOTAL_SIZE) return 0;
+  return MAX_TOTAL_SIZE - allocated_bytes;
+}
+
+/*
  * To accurately track current live bytes we need to know the size of each
  * allocation when it is freed or reallocated. The C standard does not expose
  * this, but most platforms provide a non-standard query:
@@ -63,7 +78,7 @@ static size_t allocated_bytes = 0;
 #ifdef ALLOC_SIZE
 
 static void* capping_malloc(size_t size) {
-  if (size > MAX_TOTAL_SIZE - allocated_bytes) return NULL;
+  if (size > budget_left()) return NULL;
   void* ptr = malloc(size);
   if (ptr != NULL) allocated_bytes += ALLOC_SIZE(ptr);
   return ptr;
@@ -71,7 +86,7 @@ static void* capping_malloc(size_t size) {
 
 static void* capping_realloc(void* ptr, size_t size) {
   size_t old_size = ptr != NULL ? ALLOC_SIZE(ptr) : 0;
-  if (size > MAX_TOTAL_SIZE - allocated_bytes + old_size) return NULL;
+  if (size > budget_left() + old_size) return NULL;
   void* new_ptr = realloc(ptr, size);
   if (new_ptr != NULL) {
     allocated_bytes -= old_size;
@@ -88,14 +103,14 @@ static void capping_free(void* ptr) {
 #else /* ALLOC_SIZE not available: conservative peak-usage counter */
 
 static void* capping_malloc(size_t size) {
-  if (size > MAX_TOTAL_SIZE - allocated_bytes) return NULL;
+  if (size > budget_left()) return NULL;
   void* ptr = malloc(size);
   if (ptr != NULL) allocated_bytes += size;
   return ptr;
 }
 
 static void* capping_realloc(void* ptr, size_t size) {
-  if (size > MAX_TOTAL_SIZE - allocated_bytes) return NULL;
+  if (size > budget_left()) return NULL;
   void* new_ptr = realloc(ptr, size);
   if (new_ptr != NULL) allocated_bytes += size;
   return new_ptr;
