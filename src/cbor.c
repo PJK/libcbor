@@ -493,6 +493,25 @@ static void _cbor_type_marquee(FILE* out, char* label, int indent) {
   fprintf(out, "%*.*s[%s] ", indent, indent, " ", label);
 }
 
+// Writes `length` bytes of `data`, escaping the bytes that would otherwise
+// change the shape of the output: the C0 controls (CR and LF break the line
+// structure, ESC starts an ANSI escape sequence, NUL truncates the dump for
+// readers that treat it as a C string) and DEL. The backslash is doubled so
+// that the escapes are unambiguous. Bytes above 0x7F are written as they are,
+// so valid UTF-8 remains readable.
+static void _cbor_escaped_write(const unsigned char* data, size_t length,
+                                FILE* out) {
+  for (size_t i = 0; i < length; i++) {
+    if (data[i] == '\\') {
+      fprintf(out, "\\\\");
+    } else if (data[i] < 0x20 || data[i] == 0x7F) {
+      fprintf(out, "\\x%02x", (unsigned)data[i]);
+    } else {
+      fputc(data[i], out);
+    }
+  }
+}
+
 static void _cbor_nested_describe(cbor_item_t* item, FILE* out, int indent) {
   CBOR_ASSERT(cbor_typeof(item) >= CBOR_TYPE_UINT &&
               cbor_typeof(item) <= CBOR_TYPE_FLOAT_CTRL);
@@ -541,12 +560,10 @@ static void _cbor_nested_describe(cbor_item_t* item, FILE* out, int indent) {
         fprintf(out, "Definite, Length: %zuB, Codepoints: %zu, Data:\n",
                 cbor_string_length(item), cbor_string_codepoint_count(item));
         fprintf(out, "%*s", indent + indent_offset, " ");
-        // Note: The string is not escaped, whitespace and control character
-        // will be printed in verbatim and take effect.
         // Empty strings may have a NULL handle
         if (cbor_string_length(item) > 0) {
-          fwrite(cbor_string_handle(item), sizeof(unsigned char),
-                 cbor_string_length(item), out);
+          _cbor_escaped_write(cbor_string_handle(item),
+                              cbor_string_length(item), out);
         }
         fprintf(out, "\n");
       }

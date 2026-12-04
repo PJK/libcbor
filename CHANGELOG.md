@@ -5,6 +5,9 @@ Template:
 Next
 ---------------------
 
+- [Escape control characters in the text string data `cbor_describe` prints](https://github.com/PJK/libcbor/pull/487) (by [sage-mode-hunter](https://github.com/sage-mode-hunter))
+  - Definite text strings were written to the stream verbatim, so a decoded string could emit terminal escape sequences, forge extra lines in the dump, or truncate it with a `NUL`. C0 controls and `DEL` now print as `\xNN` and `\` as `\\`; bytes above `0x7F` are still written as they are, so valid UTF-8 output is unchanged
+
 0.15.1 (2026-12-02)
 ---------------------
 
