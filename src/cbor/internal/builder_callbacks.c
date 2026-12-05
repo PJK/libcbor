@@ -19,18 +19,36 @@
 #include "map_utils.h"
 #include "unicode.h"
 
+/** Bytes of the shortest header that can declare \p size items
+ *
+ * A longer, non-canonical encoding of the same count only leaves fewer bytes
+ * for the items, so this never over-counts the header. Mirrors
+ * `_cbor_encoded_header_size`, which the serializer keeps to itself.
+ */
+static size_t _cbor_shortest_header_size(uint64_t size) {
+  if (size <= 23) return 1;
+  if (size <= UINT8_MAX) return 2;
+  if (size <= UINT16_MAX) return 3;
+  if (size <= UINT32_MAX) return 5;
+  return 9;
+}
+
 /**
  * Number of items to preallocate for a definite array or map declaring \p size
  * items of at least \p item_bytes bytes each
  *
- * Above `CBOR_MAX_UNCHECKED_DECLARED_SIZE`, at most as many as fit in the rest
- * of the input after one byte for each item the open containers still expect.
+ * Above `CBOR_MAX_UNCHECKED_DECLARED_SIZE`, at most as many as fit in the
+ * input after this item's header and one byte for each item the open
+ * containers still expect.
  */
 static size_t _cbor_builder_preallocation(
     const struct _cbor_decoder_context* ctx, size_t size, size_t item_bytes) {
   if (size <= CBOR_MAX_UNCHECKED_DECLARED_SIZE || ctx->read == NULL)
     return size;
-  size_t after_header = ctx->source_size - *ctx->read - 1;
+  // Safe from underflow: the header was claimed from the input before this
+  // callback, so it is no longer than what is left.
+  size_t after_header =
+      ctx->source_size - *ctx->read - _cbor_shortest_header_size(size);
   size_t pending = _cbor_stack_pending(ctx->stack);
   size_t claimable =
       pending < after_header ? (after_header - pending) / item_bytes : 0;
