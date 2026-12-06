@@ -5,6 +5,9 @@ Template:
 Next
 ---------------------
 
+- [Fix `cbor_load` leaving `read` and `error.position` unset on empty input](https://github.com/PJK/libcbor/pull/489) (by [sage-mode-hunter](https://github.com/sage-mode-hunter))
+  - The `source_size == 0` path assigned only `error.code`, so callers reading the other two fields of the out parameter, as `examples/readfile.c` and `examples/cbor2cjson.c` do, got whatever was on their stack
+
 0.15.1 (2026-12-02)
 ---------------------
 
