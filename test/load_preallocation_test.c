@@ -313,6 +313,48 @@ static void test_unchecked_claims(void** _state _CBOR_UNUSED) {
   free(data);
 }
 
+/* The declared items are budgeted against the input after the item's own
+ * header, not after its first byte */
+static void test_header_bytes_not_budgeted(void** _state _CBOR_UNUSED) {
+  if (CBOR_MAX_UNCHECKED_DECLARED_SIZE >= 0x10000000) skip();
+  struct _cbor_stack stack = _cbor_stack_init();
+  size_t read = 0;
+
+  /* A 5-byte header declaring 2^28 items, with nothing after it */
+  struct _cbor_decoder_context empty = {
+      .stack = &stack, .source_size = sizeof(huge_array), .read = &read};
+  cbor_builder_array_start_callback(&empty, 0x10000000);
+  assert_false(empty.creation_failed);
+  assert_size_equal(cbor_array_allocated(stack.top->item), 0);
+  cbor_decref(&stack.top->item);
+  _cbor_stack_pop(&stack);
+
+  empty.source_size = sizeof(huge_map);
+  cbor_builder_map_start_callback(&empty, 0x10000000);
+  assert_false(empty.creation_failed);
+  assert_size_equal(cbor_map_allocated(stack.top->item), 0);
+  cbor_decref(&stack.top->item);
+  _cbor_stack_pop(&stack);
+
+  /* The items the input does hold are still preallocated in full: a 3-byte
+   * header and exactly 1000 one-byte items, then 1000 two-byte pairs */
+  struct _cbor_decoder_context tight_array = {
+      .stack = &stack, .source_size = 3 + 1000, .read = &read};
+  cbor_builder_array_start_callback(&tight_array, 1000);
+  assert_false(tight_array.creation_failed);
+  assert_size_equal(cbor_array_allocated(stack.top->item), 1000);
+  cbor_decref(&stack.top->item);
+  _cbor_stack_pop(&stack);
+
+  struct _cbor_decoder_context tight_map = {
+      .stack = &stack, .source_size = 3 + 2000, .read = &read};
+  cbor_builder_map_start_callback(&tight_map, 1000);
+  assert_false(tight_map.creation_failed);
+  assert_size_equal(cbor_map_allocated(stack.top->item), 1000);
+  cbor_decref(&stack.top->item);
+  _cbor_stack_pop(&stack);
+}
+
 /* Without the input size, the builder preallocates the declared size */
 static void test_unknown_input_size(void** _state _CBOR_UNUSED) {
   struct _cbor_stack stack = _cbor_stack_init();
@@ -345,6 +387,7 @@ int main(void) {
       cmocka_unit_test(test_same_errors),
       cmocka_unit_test(test_growth_failure),
       cmocka_unit_test(test_unchecked_claims),
+      cmocka_unit_test(test_header_bytes_not_budgeted),
       cmocka_unit_test(test_unknown_input_size),
   };
   return cmocka_run_group_tests(tests, NULL, NULL);

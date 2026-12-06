@@ -5,6 +5,9 @@ Template:
 Next
 ---------------------
 
+- [Fix `cbor_load`'s preallocation budget crediting a definite array or map header's own length bytes to its items](https://github.com/PJK/libcbor/pull/487) (by [arib06](https://github.com/arib06))
+  - For declarations above `CBOR_MAX_UNCHECKED_DECLARED_SIZE`, the budget subtracted a single byte for the header, so the 1, 2, 4, or 8 length bytes that encoded the declared count were counted as room for items. A 9-byte array header alone preallocated 8 item slots, and a 9-byte map header 4 pairs, for input that cannot hold one item. Valid input is unaffected: its items follow the header, so the budget still covers the declared size in full
+
 0.15.1 (2026-12-02)
 ---------------------
 
