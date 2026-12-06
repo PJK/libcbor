@@ -48,6 +48,11 @@ cbor_item_t* cbor_load(cbor_data source, size_t source_size,
       .indef_break = &cbor_builder_indef_break_callback,
       .simple_value = &cbor_builder_simple_value_callback};
 
+  // Populate every field before the early return below; `result` is an out
+  // parameter that callers are not expected to initialize themselves
+  *result =
+      (struct cbor_load_result){.read = 0, .error = {.code = CBOR_ERR_NONE}};
+
   if (source_size == 0) {
     result->error.code = CBOR_ERR_NODATA;
     return NULL;
@@ -62,8 +67,6 @@ cbor_item_t* cbor_load(cbor_data source, size_t source_size,
                                      .source_size = source_size,
                                      .read = &result->read};
   struct cbor_decoder_result decode_result;
-  *result =
-      (struct cbor_load_result){.read = 0, .error = {.code = CBOR_ERR_NONE}};
 
   do {
     if (source_size > result->read) { /* Check for overflows */
