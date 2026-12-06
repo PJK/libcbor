@@ -130,6 +130,17 @@ static void test_multibyte_string(void** _state _CBOR_UNUSED) {
   cbor_decref(&item);
 }
 
+static void test_control_characters_in_string(void** _state _CBOR_UNUSED) {
+  // RFC 8949 does not restrict the bytes of a text string and the decoders
+  // check well-formedness only, so any byte can reach the output
+  cbor_item_t* item = cbor_build_stringn("a\x00\n\x1b\x7f\\z", 7);
+  assert_describe_result(
+      item,
+      "[CBOR_TYPE_STRING] Definite, Length: 7B, Codepoints: 7, Data:\n"
+      "    a\\x00\\x0a\\x1b\\x7f\\\\z\n");
+  cbor_decref(&item);
+}
+
 static void test_definite_array(void** _state _CBOR_UNUSED) {
   cbor_item_t* item = cbor_new_definite_array(2);
   assert_true(cbor_array_push(item, cbor_move(cbor_build_uint8(1))));
@@ -240,6 +251,7 @@ int main(void) {
       cmocka_unit_test(test_empty_definite_string),
       cmocka_unit_test(test_indefinite_string),
       cmocka_unit_test(test_multibyte_string),
+      cmocka_unit_test(test_control_characters_in_string),
       cmocka_unit_test(test_definite_array),
       cmocka_unit_test(test_indefinite_array),
       cmocka_unit_test(test_definite_map),

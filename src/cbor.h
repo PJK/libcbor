@@ -83,6 +83,11 @@ _CBOR_NODISCARD CBOR_EXPORT cbor_item_t* cbor_copy_definite(cbor_item_t* item);
  *
  * Traverses \p item recursively without modifying any reference counts.
  *
+ * Byte string data is printed as hexadecimal. Text string data is printed as
+ * it is, except that the C0 control characters and `DEL` are escaped as a
+ * backslash, an `x`, and two hexadecimal digits, and a backslash is doubled.
+ * Bytes above `0x7F` are not escaped, so valid UTF-8 is printed verbatim.
+ *
  * @param item The item to describe
  * @param out Output stream
  */
