@@ -54,6 +54,25 @@ Function Doxygen strings:
  bool foo(cbor_item_t *item, cbor_item_t *target_item);
 ```
 
+## Signing source releases
+
+Set `LIBCBOR_RELEASE_SIGNING_KEY` to the fingerprint of the maintainer's OpenPGP
+release key when running `release.sh`. With GnuPG and the private key available
+locally, the script creates `libcbor-X.Y.Z.tar.gz` and its detached signature
+`libcbor-X.Y.Z.tar.gz.asc` before pushing the release tag. Upload both files from
+the release output directory to the GitHub release.
+
+Downstream packagers can verify the uploaded archive with a public key they
+have authenticated and pinned. With that key exported into a dedicated binary
+keyring, verify the downloaded files with:
+
+```sh
+gpgv --keyring ./libcbor-release.gpg libcbor-X.Y.Z.tar.gz.asc libcbor-X.Y.Z.tar.gz
+```
+
+The signature covers the uploaded archive bytes. GitHub generates its
+automatic source downloads independently.
+
 ## Resources
 
 - [Development documentation](https://libcbor.readthedocs.io/en/latest/development.html)

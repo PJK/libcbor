@@ -84,7 +84,17 @@ git checkout master
 git pull
 
 prompt "Will proceed to tag the release with $TAG_NAME."
-git tag "$TAG_NAME"
+release_commit=$(git rev-parse --verify HEAD)
+if [ -n "${LIBCBOR_RELEASE_SIGNING_KEY:-}" ]; then
+    source_archive="$OUTDIR/libcbor-$1.tar.gz"
+    git -C "$DIR" -c core.autocrlf=false -c core.eol=lf archive --format=tar.gz \
+        --prefix="libcbor-$1/" --output="$source_archive" "$release_commit"
+    gpg --local-user "$LIBCBOR_RELEASE_SIGNING_KEY" --armor --detach-sign \
+        --output "$source_archive.asc" "$source_archive"
+    printf 'Upload these source release assets together:\n  %s\n  %s\n' \
+        "$source_archive" "$source_archive.asc"
+fi
+git tag "$TAG_NAME" "$release_commit"
 git push --set-upstream origin $(git rev-parse --abbrev-ref HEAD)
 git push --tags
 
