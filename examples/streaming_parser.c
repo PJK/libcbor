@@ -25,7 +25,12 @@ bool key_found = false;
 
 void find_string(void* _ctx _CBOR_UNUSED, cbor_data buffer, uint64_t len) {
   if (key_found) {
-    printf("Found the value: %.*s\n", (int)len, buffer);
+    // The slice is not null-terminated and a "%.*s" precision is an int, so a
+    // length of 2^31 or more would turn negative and printf would read past
+    // the slice. The decoder has checked that len bytes are in the input.
+    printf("Found the value: ");
+    fwrite(buffer, 1, (size_t)len, stdout);
+    printf("\n");
     key_found = false;
   } else if (len == strlen(key)) {
     key_found = (memcmp(key, buffer, len) == 0);
