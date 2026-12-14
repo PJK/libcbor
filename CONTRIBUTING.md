@@ -37,7 +37,9 @@ If you do not receive a response in a few weeks, feel free to ping the PR or iss
 
 ## Coding style
 
-C++ code: `./clang-format.sh`.
+C/C++ formatting: `./clang-format.sh`.
+
+Static checks: `./clang-tidy.sh` (enforces `.clang-tidy`, including curly braces on multi-line control statements).
 
 New files: start with an SPDX header (copy one from an existing file of the same type) or add the file to `REUSE.toml`. Check with [`reuse lint`](https://reuse.software/).
 

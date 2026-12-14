@@ -95,7 +95,7 @@ jobs:
     steps:
       - checkout
       - linux-setup
-      - run: sudo NEEDRESTART_MODE=l apt-get install -y clang-format doxygen cppcheck
+      - run: sudo NEEDRESTART_MODE=l apt-get install -y clang-format clang-tidy doxygen cppcheck
       - run: cppcheck --inline-suppr --error-exitcode=1 .
       - run: bash clang-format.sh --verbose
       - run: >
@@ -106,6 +106,7 @@ jobs:
             git diff | head -n 20
             exit 1
           fi
+      - run: bash clang-tidy.sh
       - run: >
           if doxygen Doxyfile 2>&1 | grep 'warning: '; then
             echo "Doxygen warning (see above) -- misformatted docs?"
