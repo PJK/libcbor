@@ -63,17 +63,8 @@ signature `libcbor-X.Y.Z.tar.gz.asc`, and creates a signed Git release tag
 `vX.Y.Z` with the same key. Upload both archive files from the release output
 directory to the GitHub release.
 
-Downstream packagers can verify the uploaded archive with a public key they
-have authenticated and pinned. With that key exported into a dedicated binary
-keyring, verify the downloaded files with:
-
-```sh
-gpgv --keyring ./libcbor-release.gpg libcbor-X.Y.Z.tar.gz.asc libcbor-X.Y.Z.tar.gz
-```
-
-The signature covers the uploaded archive bytes. GitHub generates its
-automatic source downloads independently. The signed `vX.Y.Z` tag can also be
-verified with `git verify-tag vX.Y.Z` after importing the release key.
+TODO ([#461](https://github.com/PJK/libcbor/issues/461)): Pin and publish the
+release signing key and add downstream verification instructions.
 
 ## Resources
 
