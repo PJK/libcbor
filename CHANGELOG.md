@@ -5,6 +5,9 @@ Template:
 Next
 ---------------------
 
+- [Fix linking clients that define `DEBUG` against a libcbor built without it](https://github.com/PJK/libcbor/pull/494) (by [fakstos](https://github.com/fakstos))
+  - Since 0.15.0 the inline `cbor_decref` uses `_cbor_enable_assert` when the client defines `DEBUG`, but libcbor only defined it in its own `DEBUG` builds, so these clients failed to link against Release and MSVC builds. It is now defined and exported in every build
+
 0.15.1 (2026-12-02)
 ---------------------
 

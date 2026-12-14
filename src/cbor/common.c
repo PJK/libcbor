@@ -13,9 +13,8 @@
 #include "strings.h"
 #include "tags.h"
 
-#ifdef DEBUG
-bool _cbor_enable_assert = true;
-#endif
+// Always defined, the inline `cbor_decref` uses it in clients built with DEBUG
+CBOR_EXPORT bool _cbor_enable_assert = true;
 
 cbor_type cbor_typeof(const cbor_item_t* item) {
   CBOR_ASSERT(item != NULL);
