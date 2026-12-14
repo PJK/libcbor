@@ -58,9 +58,10 @@ Function Doxygen strings:
 
 Set `LIBCBOR_RELEASE_SIGNING_KEY` to the fingerprint of the maintainer's OpenPGP
 release key when running `release.sh`. With GnuPG and the private key available
-locally, the script creates `libcbor-X.Y.Z.tar.gz` and its detached signature
-`libcbor-X.Y.Z.tar.gz.asc` before pushing the release tag. Upload both files from
-the release output directory to the GitHub release.
+locally, the script creates `libcbor-X.Y.Z.tar.gz`, generates its detached
+signature `libcbor-X.Y.Z.tar.gz.asc`, and creates a signed Git release tag
+`vX.Y.Z` with the same key. Upload both archive files from the release output
+directory to the GitHub release.
 
 Downstream packagers can verify the uploaded archive with a public key they
 have authenticated and pinned. With that key exported into a dedicated binary
@@ -71,7 +72,8 @@ gpgv --keyring ./libcbor-release.gpg libcbor-X.Y.Z.tar.gz.asc libcbor-X.Y.Z.tar.
 ```
 
 The signature covers the uploaded archive bytes. GitHub generates its
-automatic source downloads independently.
+automatic source downloads independently. The signed `vX.Y.Z` tag can also be
+verified with `git verify-tag vX.Y.Z` after importing the release key.
 
 ## Resources
 

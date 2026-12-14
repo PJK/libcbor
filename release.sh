@@ -101,8 +101,11 @@ if [ -n "${LIBCBOR_RELEASE_SIGNING_KEY:-}" ]; then
 		--prefix="libcbor-$1/" --output="$source_archive" "$release_commit"
 	gpg --local-user "$LIBCBOR_RELEASE_SIGNING_KEY" --armor --detach-sign \
 		--output "$source_archive.asc" "$source_archive"
+	git -C "$DIR" -c gpg.format=openpgp tag -s -u "$LIBCBOR_RELEASE_SIGNING_KEY" \
+		-m "Release $TAG_NAME" "$TAG_NAME" "$release_commit"
+else
+	git -C "$DIR" tag "$TAG_NAME" "$release_commit"
 fi
-git tag "$TAG_NAME" "$release_commit"
 git push --set-upstream origin $(git rev-parse --abbrev-ref HEAD)
 git push --tags
 
