@@ -13,10 +13,6 @@
 #include "strings.h"
 #include "tags.h"
 
-#ifdef DEBUG
-bool _cbor_enable_assert = true;
-#endif
-
 cbor_type cbor_typeof(const cbor_item_t* item) {
   CBOR_ASSERT(item != NULL);
   CBOR_ASSERT_VALID_TYPE(item->type);

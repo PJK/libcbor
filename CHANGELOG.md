@@ -5,6 +5,9 @@ Template:
 Next
 ---------------------
 
+- Fix linking clients that define `DEBUG` against a libcbor built without it (reported by [fakstos](https://github.com/fakstos) in [#494](https://github.com/PJK/libcbor/pull/494))
+  - Since 0.15.0, the inline `cbor_decref` expanded `CBOR_ASSERT` to reference `_cbor_enable_assert`, which was only defined in libcbor's own `DEBUG` builds and caused link errors against Release and MSVC builds. Removed the unused `_cbor_enable_assert` / `_CBOR_TEST_DISABLE_ASSERT` toggle so `CBOR_ASSERT` expands directly to `assert`
+
 0.15.1 (2026-12-02)
 ---------------------
 
