@@ -120,8 +120,8 @@ _CBOR_NODISCARD CBOR_EXPORT size_t cbor_encode_undef(unsigned char*, size_t);
  *     >= 65536, beyond the largest finite half-float 65504), the output is
  *     infinity with the sign bit preserved
  *   - In all other cases, the sign bit, the exponent, and 10 most significant
- * bits of the significand are kept (the remaining bits are truncated, not
- * rounded)
+ *     bits of the significand are kept (the remaining bits are truncated, not
+ *     rounded)
  *
  * Note: NaN sign and the top 10 bits of the payload are preserved. Signaling
  * NaN payloads are preserved on a best-effort basis: some CPUs quiet them
