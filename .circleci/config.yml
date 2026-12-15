@@ -106,7 +106,13 @@ jobs:
             git diff | head -n 20
             exit 1
           fi
-      - run: bash clang-tidy.sh
+      - run:
+          name: Run clang-tidy
+          command: |
+            BUILD=$(mktemp -d)
+            trap 'rm -rf "$BUILD"' EXIT
+            cmake -S . -B "$BUILD" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DWITH_TESTS=ON -DWITH_EXAMPLES=ON -DWITH_BENCHMARKS=ON -DCMAKE_BUILD_TYPE=Debug -DSANITIZE=OFF
+            run-clang-tidy -p "$BUILD" -header-filter="^$PWD/(src|test|examples|bench)/"
       - run: >
           if doxygen Doxyfile 2>&1 | grep 'warning: '; then
             echo "Doxygen warning (see above) -- misformatted docs?"
