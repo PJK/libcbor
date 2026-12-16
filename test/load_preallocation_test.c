@@ -315,46 +315,168 @@ static void test_unchecked_claims(void** _state _CBOR_UNUSED) {
   free(data);
 }
 
+static void assert_builder_preallocated(size_t read, size_t source_size,
+                                        bool map, size_t declared,
+                                        size_t expected) {
+  struct _cbor_stack stack = _cbor_stack_init();
+  struct _cbor_decoder_context ctx = {
+      .stack = &stack, .source_size = source_size, .read = &read};
+  if (map) {
+    cbor_builder_map_start_callback(&ctx, declared);
+    assert_false(ctx.creation_failed);
+    assert_size_equal(cbor_map_allocated(stack.top->item), expected);
+  } else {
+    cbor_builder_array_start_callback(&ctx, declared);
+    assert_false(ctx.creation_failed);
+    assert_size_equal(cbor_array_allocated(stack.top->item), expected);
+  }
+  cbor_decref(&stack.top->item);
+  _cbor_stack_pop(&stack);
+}
+
 /* The declared items are budgeted against the input after the item's own
  * header, not after its first byte */
 static void test_header_bytes_not_budgeted(void** _state _CBOR_UNUSED) {
-  if (CBOR_MAX_UNCHECKED_DECLARED_SIZE >= 0x10000000) skip();
-  struct _cbor_stack stack = _cbor_stack_init();
-  size_t read = 0;
+  /* Boundaries of all five CBOR header widths (1, 2, 3, 5, and 9 bytes) */
+  const struct {
+    size_t declared;
+    size_t header;
+  } cases[] = {
+      {23, 1},
+      {24, 2},
+      {255, 2},
+      {256, 3},
+      {65535, 3},
+      {65536, 5},
+      {UINT32_MAX, 5},
+#ifdef EIGHT_BYTE_SIZE_T
+      {(size_t)UINT32_MAX + 1, 9},
+#endif
+  };
+  const size_t offsets[] = {0, 7};
+  size_t tested = 0;
 
-  /* A 5-byte header declaring 2^28 items, with nothing after it */
-  struct _cbor_decoder_context empty = {
-      .stack = &stack, .source_size = sizeof(huge_array), .read = &read};
-  cbor_builder_array_start_callback(&empty, 0x10000000);
-  assert_false(empty.creation_failed);
-  assert_size_equal(cbor_array_allocated(stack.top->item), 0);
-  cbor_decref(&stack.top->item);
-  _cbor_stack_pop(&stack);
+  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    size_t declared = cases[i].declared;
+    size_t header = cases[i].header;
+    if (declared <= CBOR_MAX_UNCHECKED_DECLARED_SIZE) {
+      continue;
+    }
+    tested++;
+    for (size_t oi = 0; oi < sizeof(offsets) / sizeof(offsets[0]); oi++) {
+      size_t read = offsets[oi];
+      /* Header alone leaves room for 0 items; +1 byte fits 1 array item */
+      assert_builder_preallocated(read, read + header, false, declared, 0);
+      assert_builder_preallocated(read, read + header + 1, false, declared, 1);
+      if (declared <= SIZE_MAX / 2) {
+        /* Maps need 2 bytes per pair */
+        assert_builder_preallocated(read, read + header, true, declared, 0);
+        assert_builder_preallocated(read, read + header + 1, true, declared, 0);
+        assert_builder_preallocated(read, read + header + 2, true, declared, 1);
+      }
+    }
+  }
 
-  empty.source_size = sizeof(huge_map);
-  cbor_builder_map_start_callback(&empty, 0x10000000);
-  assert_false(empty.creation_failed);
-  assert_size_equal(cbor_map_allocated(stack.top->item), 0);
-  cbor_decref(&stack.top->item);
-  _cbor_stack_pop(&stack);
+  /* The items the input does hold are still preallocated in full, and one
+   * byte less trims the budget by one slot */
+  if (1000 > CBOR_MAX_UNCHECKED_DECLARED_SIZE) {
+    for (size_t oi = 0; oi < sizeof(offsets) / sizeof(offsets[0]); oi++) {
+      size_t read = offsets[oi];
+      assert_builder_preallocated(read, read + 3 + 1000, false, 1000, 1000);
+      assert_builder_preallocated(read, read + 3 + 999, false, 1000, 999);
+      assert_builder_preallocated(read, read + 3 + 2000, true, 1000, 1000);
+      assert_builder_preallocated(read, read + 3 + 1999, true, 1000, 999);
+    }
+  }
 
-  /* The items the input does hold are still preallocated in full: a 3-byte
-   * header and exactly 1000 one-byte items, then 1000 two-byte pairs */
-  struct _cbor_decoder_context tight_array = {
-      .stack = &stack, .source_size = 3 + 1000, .read = &read};
-  cbor_builder_array_start_callback(&tight_array, 1000);
-  assert_false(tight_array.creation_failed);
-  assert_size_equal(cbor_array_allocated(stack.top->item), 1000);
-  cbor_decref(&stack.top->item);
-  _cbor_stack_pop(&stack);
+  /* Direct callers passing fewer remaining bytes than the shortest header
+   * must not underflow */
+  if (0x10000000 > CBOR_MAX_UNCHECKED_DECLARED_SIZE) {
+    assert_builder_preallocated(0, 1, false, 0x10000000, 0);
+    assert_builder_preallocated(0, 1, true, 0x10000000, 0);
+  }
 
-  struct _cbor_decoder_context tight_map = {
-      .stack = &stack, .source_size = 3 + 2000, .read = &read};
-  cbor_builder_map_start_callback(&tight_map, 1000);
-  assert_false(tight_map.creation_failed);
-  assert_size_equal(cbor_map_allocated(stack.top->item), 1000);
-  cbor_decref(&stack.top->item);
-  _cbor_stack_pop(&stack);
+  if (tested == 0) {
+    skip();
+  }
+}
+
+/* End-to-end cbor_load checks for canonical lone headers of every width and
+ * non-canonical (overlong) headers */
+static void test_header_bytes_not_budgeted_load(void** _state _CBOR_UNUSED) {
+  const size_t sizes[] = {
+      23,
+      24,
+      256,
+      65536,
+#ifdef EIGHT_BYTE_SIZE_T
+      (size_t)UINT32_MAX + 1,
+#endif
+  };
+  const size_t base_overhead =
+      sizeof(cbor_item_t) + sizeof(struct _cbor_stack_record);
+  size_t tested = 0;
+
+  for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
+    size_t declared = sizes[i];
+    if (declared <= CBOR_MAX_UNCHECKED_DECLARED_SIZE) {
+      continue;
+    }
+    tested++;
+    unsigned char header[9];
+    size_t header_size = cbor_encode_array_start(declared, header, 9);
+    assert_truncated(header, header_size);
+    /* Only the item and stack record are allocated; no backing slot buffer */
+    assert_size_equal(total_requested, base_overhead);
+
+    if (declared <= SIZE_MAX / 2) {
+      header_size = cbor_encode_map_start(declared, header, 9);
+      assert_truncated(header, header_size);
+      assert_size_equal(total_requested, base_overhead);
+    }
+  }
+
+  /* Non-canonical 9-byte headers declaring 24 items (shortest header is 2
+   * bytes): never underflow when truncated and preallocate in full when valid
+   */
+  if (24 > CBOR_MAX_UNCHECKED_DECLARED_SIZE) {
+    unsigned char noncanon_array[9 + 24] = {0x9B, 0, 0, 0, 0, 0, 0, 0, 24};
+    assert_truncated(noncanon_array, 9);
+    assert_size_equal(total_requested,
+                      base_overhead + 7 * sizeof(cbor_item_t*));
+
+    struct cbor_load_result res;
+    reallocs = 0;
+    cbor_set_allocs(tracking_malloc, tracking_realloc, free);
+    cbor_item_t* item = cbor_load(noncanon_array, sizeof(noncanon_array), &res);
+    cbor_set_allocs(malloc, realloc, free);
+    assert_non_null(item);
+    assert_size_equal(res.read, sizeof(noncanon_array));
+    assert_size_equal(reallocs, 0);
+    assert_size_equal(cbor_array_size(item), 24);
+    assert_size_equal(cbor_array_allocated(item), 24);
+    cbor_decref(&item);
+
+    unsigned char noncanon_map[9 + 48] = {0xBB, 0, 0, 0, 0, 0, 0, 0, 24};
+    assert_truncated(noncanon_map, 9);
+    assert_size_equal(total_requested,
+                      base_overhead + (7 / 2) * sizeof(struct cbor_pair));
+
+    reallocs = 0;
+    cbor_set_allocs(tracking_malloc, tracking_realloc, free);
+    item = cbor_load(noncanon_map, sizeof(noncanon_map), &res);
+    cbor_set_allocs(malloc, realloc, free);
+    assert_non_null(item);
+    assert_size_equal(res.read, sizeof(noncanon_map));
+    assert_size_equal(reallocs, 0);
+    assert_size_equal(cbor_map_size(item), 24);
+    assert_size_equal(cbor_map_allocated(item), 24);
+    cbor_decref(&item);
+  }
+
+  if (tested == 0) {
+    skip();
+  }
 }
 
 /* Without the input size, the builder preallocates the declared size */
@@ -390,6 +512,7 @@ int main(void) {
       cmocka_unit_test(test_growth_failure),
       cmocka_unit_test(test_unchecked_claims),
       cmocka_unit_test(test_header_bytes_not_budgeted),
+      cmocka_unit_test(test_header_bytes_not_budgeted_load),
       cmocka_unit_test(test_unknown_input_size),
   };
   return cmocka_run_group_tests(tests, NULL, NULL);
