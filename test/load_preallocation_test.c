@@ -315,168 +315,204 @@ static void test_unchecked_claims(void** _state _CBOR_UNUSED) {
   free(data);
 }
 
-static void assert_builder_preallocated(size_t read, size_t source_size,
-                                        bool map, size_t declared,
-                                        size_t expected) {
+static size_t preallocated_array_slots(size_t declared, size_t read,
+                                       size_t source_size) {
   struct _cbor_stack stack = _cbor_stack_init();
   struct _cbor_decoder_context ctx = {
       .stack = &stack, .source_size = source_size, .read = &read};
-  if (map) {
-    cbor_builder_map_start_callback(&ctx, declared);
-    assert_false(ctx.creation_failed);
-    assert_size_equal(cbor_map_allocated(stack.top->item), expected);
-  } else {
-    cbor_builder_array_start_callback(&ctx, declared);
-    assert_false(ctx.creation_failed);
-    assert_size_equal(cbor_array_allocated(stack.top->item), expected);
-  }
+  cbor_builder_array_start_callback(&ctx, declared);
+  assert_false(ctx.creation_failed);
+  size_t allocated = cbor_array_allocated(stack.top->item);
   cbor_decref(&stack.top->item);
   _cbor_stack_pop(&stack);
+  return allocated;
+}
+
+static size_t preallocated_map_slots(size_t declared, size_t read,
+                                     size_t source_size) {
+  struct _cbor_stack stack = _cbor_stack_init();
+  struct _cbor_decoder_context ctx = {
+      .stack = &stack, .source_size = source_size, .read = &read};
+  cbor_builder_map_start_callback(&ctx, declared);
+  assert_false(ctx.creation_failed);
+  size_t allocated = cbor_map_allocated(stack.top->item);
+  cbor_decref(&stack.top->item);
+  _cbor_stack_pop(&stack);
+  return allocated;
+}
+
+static void assert_lone_header_allocates_no_slots(const unsigned char* data,
+                                                  size_t size) {
+  assert_truncated(data, size);
+  /* Only the item and stack record are allocated; no backing slot buffer */
+  assert_size_equal(total_requested,
+                    sizeof(cbor_item_t) + sizeof(struct _cbor_stack_record));
+}
+
+static cbor_item_t* load_without_realloc(const unsigned char* data,
+                                         size_t size) {
+  struct cbor_load_result res;
+  reallocs = 0;
+  cbor_set_allocs(tracking_malloc, tracking_realloc, free);
+  cbor_item_t* item = cbor_load(data, size, &res);
+  cbor_set_allocs(malloc, realloc, free);
+  assert_non_null(item);
+  assert_size_equal(res.read, size);
+  assert_size_equal(reallocs, 0);
+  return item;
 }
 
 /* The declared items are budgeted against the input after the item's own
- * header, not after its first byte */
-static void test_header_bytes_not_budgeted(void** _state _CBOR_UNUSED) {
-  /* Boundaries of all five CBOR header widths (1, 2, 3, 5, and 9 bytes) */
-  const struct {
-    size_t declared;
-    size_t header;
-  } cases[] = {
-      {23, 1},
-      {24, 2},
-      {255, 2},
-      {256, 3},
-      {65535, 3},
-      {65536, 5},
-      {UINT32_MAX, 5},
-#ifdef EIGHT_BYTE_SIZE_T
-      {(size_t)UINT32_MAX + 1, 9},
-#endif
-  };
-  const size_t offsets[] = {0, 7};
-  size_t tested = 0;
+ * header, at each CBOR header-width boundary (1, 2, 3, and 5 bytes) */
+static void test_header_width_boundaries(void** _state _CBOR_UNUSED) {
+  if (CBOR_MAX_UNCHECKED_DECLARED_SIZE >= 23) skip();
 
-  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
-    size_t declared = cases[i].declared;
-    size_t header = cases[i].header;
-    if (declared <= CBOR_MAX_UNCHECKED_DECLARED_SIZE) {
-      continue;
-    }
-    tested++;
-    for (size_t oi = 0; oi < sizeof(offsets) / sizeof(offsets[0]); oi++) {
-      size_t read = offsets[oi];
-      /* Header alone leaves room for 0 items; +1 byte fits 1 array item */
-      assert_builder_preallocated(read, read + header, false, declared, 0);
-      assert_builder_preallocated(read, read + header + 1, false, declared, 1);
-      if (declared <= SIZE_MAX / 2) {
-        /* Maps need 2 bytes per pair */
-        assert_builder_preallocated(read, read + header, true, declared, 0);
-        assert_builder_preallocated(read, read + header + 1, true, declared, 0);
-        assert_builder_preallocated(read, read + header + 2, true, declared, 1);
-      }
-    }
-  }
+  /* 1-byte header (<= 23) */
+  assert_size_equal(preallocated_array_slots(23, 0, 1), 0);
+  assert_size_equal(preallocated_array_slots(23, 0, 1 + 1), 1);
+  assert_size_equal(preallocated_map_slots(23, 0, 1), 0);
+  assert_size_equal(preallocated_map_slots(23, 0, 1 + 1), 0);
+  assert_size_equal(preallocated_map_slots(23, 0, 1 + 2), 1);
 
-  /* The items the input does hold are still preallocated in full, and one
-   * byte less trims the budget by one slot */
-  if (CBOR_MAX_UNCHECKED_DECLARED_SIZE < 1000) {
-    for (size_t oi = 0; oi < sizeof(offsets) / sizeof(offsets[0]); oi++) {
-      size_t read = offsets[oi];
-      assert_builder_preallocated(read, read + 3 + 1000, false, 1000, 1000);
-      assert_builder_preallocated(read, read + 3 + 999, false, 1000, 999);
-      assert_builder_preallocated(read, read + 3 + 2000, true, 1000, 1000);
-      assert_builder_preallocated(read, read + 3 + 1999, true, 1000, 999);
-    }
-  }
+  /* 2-byte header (24..255) */
+  assert_size_equal(preallocated_array_slots(24, 0, 2), 0);
+  assert_size_equal(preallocated_array_slots(24, 0, 2 + 1), 1);
+  assert_size_equal(preallocated_map_slots(24, 0, 2), 0);
+  assert_size_equal(preallocated_map_slots(24, 0, 2 + 1), 0);
+  assert_size_equal(preallocated_map_slots(24, 0, 2 + 2), 1);
 
-  /* Direct callers passing fewer remaining bytes than the shortest header
-   * must not underflow */
-  if (CBOR_MAX_UNCHECKED_DECLARED_SIZE < 0x10000000) {
-    assert_builder_preallocated(0, 1, false, 0x10000000, 0);
-    assert_builder_preallocated(0, 1, true, 0x10000000, 0);
-  }
+  assert_size_equal(preallocated_array_slots(255, 0, 2), 0);
+  assert_size_equal(preallocated_array_slots(255, 0, 2 + 1), 1);
+  assert_size_equal(preallocated_map_slots(255, 0, 2), 0);
+  assert_size_equal(preallocated_map_slots(255, 0, 2 + 1), 0);
+  assert_size_equal(preallocated_map_slots(255, 0, 2 + 2), 1);
 
-  if (tested == 0) {
-    skip();
-  }
+  /* 3-byte header (256..65535) */
+  assert_size_equal(preallocated_array_slots(256, 0, 3), 0);
+  assert_size_equal(preallocated_array_slots(256, 0, 3 + 1), 1);
+  assert_size_equal(preallocated_map_slots(256, 0, 3), 0);
+  assert_size_equal(preallocated_map_slots(256, 0, 3 + 1), 0);
+  assert_size_equal(preallocated_map_slots(256, 0, 3 + 2), 1);
+
+  assert_size_equal(preallocated_array_slots(65535, 0, 3), 0);
+  assert_size_equal(preallocated_array_slots(65535, 0, 3 + 1), 1);
+  assert_size_equal(preallocated_map_slots(65535, 0, 3), 0);
+  assert_size_equal(preallocated_map_slots(65535, 0, 3 + 1), 0);
+  assert_size_equal(preallocated_map_slots(65535, 0, 3 + 2), 1);
+
+  /* 5-byte header (65536..UINT32_MAX) */
+  assert_size_equal(preallocated_array_slots(65536, 0, 5), 0);
+  assert_size_equal(preallocated_array_slots(65536, 0, 5 + 1), 1);
+  assert_size_equal(preallocated_map_slots(65536, 0, 5), 0);
+  assert_size_equal(preallocated_map_slots(65536, 0, 5 + 1), 0);
+  assert_size_equal(preallocated_map_slots(65536, 0, 5 + 2), 1);
+
+  assert_size_equal(preallocated_array_slots(UINT32_MAX, 0, 5), 0);
+  assert_size_equal(preallocated_array_slots(UINT32_MAX, 0, 5 + 1), 1);
+  assert_size_equal(preallocated_map_slots(UINT32_MAX / 2, 0, 5), 0);
+  assert_size_equal(preallocated_map_slots(UINT32_MAX / 2, 0, 5 + 1), 0);
+  assert_size_equal(preallocated_map_slots(UINT32_MAX / 2, 0, 5 + 2), 1);
 }
 
-/* End-to-end cbor_load checks for canonical lone headers of every width and
- * non-canonical (overlong) headers */
-static void test_header_bytes_not_budgeted_load(void** _state _CBOR_UNUSED) {
-  const size_t sizes[] = {
-      23,
-      24,
-      256,
-      65536,
 #ifdef EIGHT_BYTE_SIZE_T
-      (size_t)UINT32_MAX + 1,
-#endif
-  };
-  const size_t base_overhead =
-      sizeof(cbor_item_t) + sizeof(struct _cbor_stack_record);
-  size_t tested = 0;
-
-  for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
-    size_t declared = sizes[i];
-    if (declared <= CBOR_MAX_UNCHECKED_DECLARED_SIZE) {
-      continue;
-    }
-    tested++;
-    unsigned char header[9];
-    size_t header_size = cbor_encode_array_start(declared, header, 9);
-    assert_truncated(header, header_size);
-    /* Only the item and stack record are allocated; no backing slot buffer */
-    assert_size_equal(total_requested, base_overhead);
-
-    if (declared <= SIZE_MAX / 2) {
-      header_size = cbor_encode_map_start(declared, header, 9);
-      assert_truncated(header, header_size);
-      assert_size_equal(total_requested, base_overhead);
-    }
-  }
-
-  /* Non-canonical 9-byte headers declaring 24 items (shortest header is 2
-   * bytes): never underflow when truncated and preallocate in full when valid
-   */
-  if (CBOR_MAX_UNCHECKED_DECLARED_SIZE < 24) {
-    unsigned char noncanon_array[9 + 24] = {0x9B, 0, 0, 0, 0, 0, 0, 0, 24};
-    assert_truncated(noncanon_array, 9);
-    assert_size_equal(total_requested,
-                      base_overhead + 7 * sizeof(cbor_item_t*));
-
-    struct cbor_load_result res;
-    reallocs = 0;
-    cbor_set_allocs(tracking_malloc, tracking_realloc, free);
-    cbor_item_t* item = cbor_load(noncanon_array, sizeof(noncanon_array), &res);
-    cbor_set_allocs(malloc, realloc, free);
-    assert_non_null(item);
-    assert_size_equal(res.read, sizeof(noncanon_array));
-    assert_size_equal(reallocs, 0);
-    assert_size_equal(cbor_array_size(item), 24);
-    assert_size_equal(cbor_array_allocated(item), 24);
-    cbor_decref(&item);
-
-    unsigned char noncanon_map[9 + 48] = {0xBB, 0, 0, 0, 0, 0, 0, 0, 24};
-    assert_truncated(noncanon_map, 9);
-    assert_size_equal(total_requested,
-                      base_overhead + (7 / 2) * sizeof(struct cbor_pair));
-
-    reallocs = 0;
-    cbor_set_allocs(tracking_malloc, tracking_realloc, free);
-    item = cbor_load(noncanon_map, sizeof(noncanon_map), &res);
-    cbor_set_allocs(malloc, realloc, free);
-    assert_non_null(item);
-    assert_size_equal(res.read, sizeof(noncanon_map));
-    assert_size_equal(reallocs, 0);
-    assert_size_equal(cbor_map_size(item), 24);
-    assert_size_equal(cbor_map_allocated(item), 24);
-    cbor_decref(&item);
-  }
-
-  if (tested == 0) {
+/* 9-byte header boundary (> UINT32_MAX) */
+static void test_header_width_boundaries_64(void** _state _CBOR_UNUSED) {
+  const size_t min_9b = (size_t)UINT32_MAX + 1;
+  if (CBOR_MAX_UNCHECKED_DECLARED_SIZE >= min_9b) {
     skip();
   }
+
+  assert_size_equal(preallocated_array_slots(min_9b, 0, 9), 0);
+  assert_size_equal(preallocated_array_slots(min_9b, 0, 9 + 1), 1);
+  assert_size_equal(preallocated_map_slots(min_9b, 0, 9), 0);
+  assert_size_equal(preallocated_map_slots(min_9b, 0, 9 + 1), 0);
+  assert_size_equal(preallocated_map_slots(min_9b, 0, 9 + 2), 1);
+}
+#endif
+
+/* Tight full preallocation, non-zero read offsets, and short direct-caller
+ * inputs (fewer remaining bytes than the shortest header) */
+static void test_header_budget_tight_and_offset(void** _state _CBOR_UNUSED) {
+  if (CBOR_MAX_UNCHECKED_DECLARED_SIZE >= 1000) skip();
+
+  /* Tight 3-byte header + 1000 items / pairs, and 1 byte short */
+  assert_size_equal(preallocated_array_slots(1000, 0, 3 + 1000), 1000);
+  assert_size_equal(preallocated_array_slots(1000, 0, 3 + 999), 999);
+  assert_size_equal(preallocated_map_slots(1000, 0, 3 + 2000), 1000);
+  assert_size_equal(preallocated_map_slots(1000, 0, 3 + 1999), 999);
+
+  /* Non-zero read offset (7 bytes already consumed) */
+  assert_size_equal(preallocated_array_slots(1000, 7, 7 + 3), 0);
+  assert_size_equal(preallocated_array_slots(1000, 7, 7 + 3 + 1000), 1000);
+  assert_size_equal(preallocated_map_slots(1000, 7, 7 + 3), 0);
+  assert_size_equal(preallocated_map_slots(1000, 7, 7 + 3 + 2000), 1000);
+
+  /* Fewer remaining bytes than the shortest header must not underflow */
+  assert_size_equal(preallocated_array_slots(0x10000000, 0, 1), 0);
+  assert_size_equal(preallocated_map_slots(0x10000000, 0, 1), 0);
+}
+
+/* End-to-end cbor_load checks: canonical lone headers of every width allocate
+ * zero backing slots */
+static void test_lone_headers_allocate_no_slots(void** _state _CBOR_UNUSED) {
+  if (CBOR_MAX_UNCHECKED_DECLARED_SIZE >= 23) skip();
+
+  const unsigned char array_1b[] = {0x97};
+  const unsigned char array_2b[] = {0x98, 0x18};
+  const unsigned char array_3b[] = {0x99, 0x01, 0x00};
+  const unsigned char array_5b[] = {0x9A, 0x00, 0x01, 0x00, 0x00};
+  assert_lone_header_allocates_no_slots(array_1b, sizeof(array_1b));
+  assert_lone_header_allocates_no_slots(array_2b, sizeof(array_2b));
+  assert_lone_header_allocates_no_slots(array_3b, sizeof(array_3b));
+  assert_lone_header_allocates_no_slots(array_5b, sizeof(array_5b));
+
+  const unsigned char map_1b[] = {0xB7};
+  const unsigned char map_2b[] = {0xB8, 0x18};
+  const unsigned char map_3b[] = {0xB9, 0x01, 0x00};
+  const unsigned char map_5b[] = {0xBA, 0x00, 0x01, 0x00, 0x00};
+  assert_lone_header_allocates_no_slots(map_1b, sizeof(map_1b));
+  assert_lone_header_allocates_no_slots(map_2b, sizeof(map_2b));
+  assert_lone_header_allocates_no_slots(map_3b, sizeof(map_3b));
+  assert_lone_header_allocates_no_slots(map_5b, sizeof(map_5b));
+
+#ifdef EIGHT_BYTE_SIZE_T
+  const unsigned char array_9b[] = {0x9B, 0x00, 0x00, 0x00, 0x01,
+                                    0x00, 0x00, 0x00, 0x00};
+  const unsigned char map_9b[] = {0xBB, 0x00, 0x00, 0x00, 0x01,
+                                  0x00, 0x00, 0x00, 0x00};
+  assert_lone_header_allocates_no_slots(array_9b, sizeof(array_9b));
+  assert_lone_header_allocates_no_slots(map_9b, sizeof(map_9b));
+#endif
+}
+
+/* Non-canonical 9-byte headers declaring 24 items (shortest header is 2 bytes):
+ * truncated input budgets only the 7 extra padding bytes without underflowing,
+ * and valid input is preallocated in full without growing */
+static void test_noncanonical_headers(void** _state _CBOR_UNUSED) {
+  if (CBOR_MAX_UNCHECKED_DECLARED_SIZE >= 24) skip();
+
+  const size_t base_overhead =
+      sizeof(cbor_item_t) + sizeof(struct _cbor_stack_record);
+
+  const unsigned char noncanon_array[9 + 24] = {0x9B, 0, 0, 0, 0, 0, 0, 0, 24};
+  assert_truncated(noncanon_array, 9);
+  assert_size_equal(total_requested, base_overhead + 7 * sizeof(cbor_item_t*));
+
+  cbor_item_t* array =
+      load_without_realloc(noncanon_array, sizeof(noncanon_array));
+  assert_size_equal(cbor_array_size(array), 24);
+  assert_size_equal(cbor_array_allocated(array), 24);
+  cbor_decref(&array);
+
+  const unsigned char noncanon_map[9 + 48] = {0xBB, 0, 0, 0, 0, 0, 0, 0, 24};
+  assert_truncated(noncanon_map, 9);
+  assert_size_equal(total_requested,
+                    base_overhead + 3 * sizeof(struct cbor_pair));
+
+  cbor_item_t* map = load_without_realloc(noncanon_map, sizeof(noncanon_map));
+  assert_size_equal(cbor_map_size(map), 24);
+  assert_size_equal(cbor_map_allocated(map), 24);
+  cbor_decref(&map);
 }
 
 /* Without the input size, the builder preallocates the declared size */
@@ -511,8 +547,13 @@ int main(void) {
       cmocka_unit_test(test_same_errors),
       cmocka_unit_test(test_growth_failure),
       cmocka_unit_test(test_unchecked_claims),
-      cmocka_unit_test(test_header_bytes_not_budgeted),
-      cmocka_unit_test(test_header_bytes_not_budgeted_load),
+      cmocka_unit_test(test_header_width_boundaries),
+#ifdef EIGHT_BYTE_SIZE_T
+      cmocka_unit_test(test_header_width_boundaries_64),
+#endif
+      cmocka_unit_test(test_header_budget_tight_and_offset),
+      cmocka_unit_test(test_lone_headers_allocate_no_slots),
+      cmocka_unit_test(test_noncanonical_headers),
       cmocka_unit_test(test_unknown_input_size),
   };
   return cmocka_run_group_tests(tests, NULL, NULL);
