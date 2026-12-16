@@ -79,19 +79,22 @@ size_t _cbor_encode_uint64(uint64_t value, unsigned char* buffer,
 #endif
 
     return 9;
-  } else
+  } else {
     return 0;
+  }
 }
 
 size_t _cbor_encode_uint(uint64_t value, unsigned char* buffer,
                          size_t buffer_size, uint8_t offset) {
-  if (value <= UINT16_MAX)
-    if (value <= UINT8_MAX)
+  if (value <= UINT16_MAX) {
+    if (value <= UINT8_MAX) {
       return _cbor_encode_uint8((uint8_t)value, buffer, buffer_size, offset);
-    else
+    } else {
       return _cbor_encode_uint16((uint16_t)value, buffer, buffer_size, offset);
-  else if (value <= UINT32_MAX)
+    }
+  } else if (value <= UINT32_MAX) {
     return _cbor_encode_uint32((uint32_t)value, buffer, buffer_size, offset);
-  else
+  } else {
     return _cbor_encode_uint64((uint64_t)value, buffer, buffer_size, offset);
+  }
 }

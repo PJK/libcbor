@@ -16,12 +16,13 @@ int compare_uint(const void* a, const void* b) {
   uint8_t av = cbor_get_uint8(*(cbor_item_t**)a),
           bv = cbor_get_uint8(*(cbor_item_t**)b);
 
-  if (av < bv)
+  if (av < bv) {
     return -1;
-  else if (av == bv)
+  } else if (av == bv) {
     return 0;
-  else
+  } else {
     return 1;
+  }
 }
 
 int main(void) {

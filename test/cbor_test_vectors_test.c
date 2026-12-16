@@ -272,8 +272,9 @@ static bool value_equal(cbor_item_t* a, cbor_item_t* b) {
     case CBOR_TYPE_ARRAY: {
       if (cbor_array_size(a) != cbor_array_size(b)) return false;
       for (size_t i = 0; i < cbor_array_size(a); i++) {
-        if (!value_equal(cbor_array_handle(a)[i], cbor_array_handle(b)[i]))
+        if (!value_equal(cbor_array_handle(a)[i], cbor_array_handle(b)[i])) {
           return false;
+        }
       }
       return true;
     }
@@ -283,8 +284,9 @@ static bool value_equal(cbor_item_t* a, cbor_item_t* b) {
         if (!value_equal(cbor_map_handle(a)[i].key,
                          cbor_map_handle(b)[i].key) ||
             !value_equal(cbor_map_handle(a)[i].value,
-                         cbor_map_handle(b)[i].value))
+                         cbor_map_handle(b)[i].value)) {
           return false;
+        }
       }
       return true;
     }
