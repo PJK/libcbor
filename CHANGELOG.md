@@ -6,8 +6,7 @@ Next
 ---------------------
 
 - [Fix linking clients that define `DEBUG` against non-`DEBUG` (Release, MSVC) builds, where inline `cbor_decref` referenced `_cbor_enable_assert`](https://github.com/PJK/libcbor/pull/496) (reported by [fakstos](https://github.com/fakstos) in [#494](https://github.com/PJK/libcbor/pull/494))
-- [Escape control characters in the text string data `cbor_describe` prints](https://github.com/PJK/libcbor/pull/488) (by [sage-mode-hunter](https://github.com/sage-mode-hunter))
-  - C0 controls and `DEL` now print as `\xNN` and `\` as `\\`; bytes above `0x7F` are written verbatim, leaving multibyte UTF-8 unchanged
+- [Escape C0 control characters, `DEL`, and backslashes in `cbor_describe` string output](https://github.com/PJK/libcbor/pull/488) (by [sage-mode-hunter](https://github.com/sage-mode-hunter))
 
 0.15.1 (2026-12-02)
 ---------------------

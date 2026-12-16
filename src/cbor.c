@@ -493,12 +493,9 @@ static void _cbor_type_marquee(FILE* out, char* label, int indent) {
   fprintf(out, "%*.*s[%s] ", indent, indent, " ", label);
 }
 
-// Writes `length` bytes of `data`, escaping the bytes that would otherwise
-// change the shape of the output: the C0 controls (CR and LF break the line
-// structure, ESC starts an ANSI escape sequence, NUL truncates the dump for
-// readers that treat it as a C string) and DEL. The backslash is doubled so
-// that the escapes are unambiguous. Bytes above 0x7F are written as they are,
-// so valid UTF-8 remains readable.
+// Writes `length` bytes of `data`, escaping C0 controls and DEL as `\xNN` and
+// doubling `\` so escapes are unambiguous. Bytes above 0x7F are written
+// verbatim (multibyte UTF-8 stays intact; C1 controls are not escaped).
 static void _cbor_escaped_write(const unsigned char* data, size_t length,
                                 FILE* out) {
   for (size_t i = 0; i < length; i++) {
