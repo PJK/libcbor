@@ -379,7 +379,7 @@ static void test_header_bytes_not_budgeted(void** _state _CBOR_UNUSED) {
 
   /* The items the input does hold are still preallocated in full, and one
    * byte less trims the budget by one slot */
-  if (1000 > CBOR_MAX_UNCHECKED_DECLARED_SIZE) {
+  if (CBOR_MAX_UNCHECKED_DECLARED_SIZE < 1000) {
     for (size_t oi = 0; oi < sizeof(offsets) / sizeof(offsets[0]); oi++) {
       size_t read = offsets[oi];
       assert_builder_preallocated(read, read + 3 + 1000, false, 1000, 1000);
@@ -391,7 +391,7 @@ static void test_header_bytes_not_budgeted(void** _state _CBOR_UNUSED) {
 
   /* Direct callers passing fewer remaining bytes than the shortest header
    * must not underflow */
-  if (0x10000000 > CBOR_MAX_UNCHECKED_DECLARED_SIZE) {
+  if (CBOR_MAX_UNCHECKED_DECLARED_SIZE < 0x10000000) {
     assert_builder_preallocated(0, 1, false, 0x10000000, 0);
     assert_builder_preallocated(0, 1, true, 0x10000000, 0);
   }
@@ -439,7 +439,7 @@ static void test_header_bytes_not_budgeted_load(void** _state _CBOR_UNUSED) {
   /* Non-canonical 9-byte headers declaring 24 items (shortest header is 2
    * bytes): never underflow when truncated and preallocate in full when valid
    */
-  if (24 > CBOR_MAX_UNCHECKED_DECLARED_SIZE) {
+  if (CBOR_MAX_UNCHECKED_DECLARED_SIZE < 24) {
     unsigned char noncanon_array[9 + 24] = {0x9B, 0, 0, 0, 0, 0, 0, 0, 24};
     assert_truncated(noncanon_array, 9);
     assert_size_equal(total_requested,
