@@ -19,22 +19,36 @@
 #include "map_utils.h"
 #include "unicode.h"
 
-/**
- * Number of items to preallocate for a definite array or map declaring \p size
- * items of at least \p item_bytes bytes each
- *
- * Above `CBOR_MAX_UNCHECKED_DECLARED_SIZE`, at most as many as fit in the rest
- * of the input after one byte for each item the open containers still expect.
- */
+/** Minimum CBOR header bytes needed to encode \p size (mirrors
+ * `_cbor_encoded_header_size`). Exact for canonical headers; non-canonical
+ * overlong headers only leave their extra bytes in the budget. */
+static size_t _cbor_shortest_header_size(uint64_t size) {
+  if (size <= 23) return 1;
+  if (size <= UINT8_MAX) return 2;
+  if (size <= UINT16_MAX) return 3;
+  if (size <= UINT32_MAX) return 5;
+  return 9;
+}
+
+/** Items to preallocate for a definite array or map declaring \p size items
+ * of at least \p item_bytes bytes each, bounded above
+ * `CBOR_MAX_UNCHECKED_DECLARED_SIZE` by remaining input after this header and
+ * pending items in open containers. */
 static size_t _cbor_builder_preallocation(
     const struct _cbor_decoder_context* ctx, size_t size, size_t item_bytes) {
   if (size <= CBOR_MAX_UNCHECKED_DECLARED_SIZE || ctx->read == NULL) {
     return size;
   }
-  size_t after_header = ctx->source_size - *ctx->read - 1;
+  CBOR_ASSERT(ctx->source_size >= *ctx->read);
+  size_t remaining = ctx->source_size - *ctx->read;
   size_t pending = _cbor_stack_pending(ctx->stack);
-  size_t claimable =
-      pending < after_header ? (after_header - pending) / item_bytes : 0;
+  // Skip header-size computation when open containers already claim the rest.
+  if (pending >= remaining) {
+    return 0;
+  }
+  size_t available = remaining - pending;
+  size_t header = _cbor_shortest_header_size(size);
+  size_t claimable = available > header ? (available - header) / item_bytes : 0;
   return size < claimable ? size : claimable;
 }
 

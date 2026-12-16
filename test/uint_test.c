@@ -105,9 +105,13 @@ static void test_refcounting(void** _state _CBOR_UNUSED) {
 }
 
 static void test_empty_input(void** _state _CBOR_UNUSED) {
-  number = cbor_load(data5, 0, &res);
+  // Pre-filled to catch fields that cbor_load leaves untouched
+  struct cbor_load_result empty_res = {.read = 1, .error = {.position = 1}};
+  number = cbor_load(data5, 0, &empty_res);
   assert_null(number);
-  assert_true(res.error.code == CBOR_ERR_NODATA);
+  assert_true(empty_res.error.code == CBOR_ERR_NODATA);
+  assert_size_equal(empty_res.error.position, 0);
+  assert_size_equal(empty_res.read, 0);
 }
 
 static void test_inline_creation(void** _state _CBOR_UNUSED) {
