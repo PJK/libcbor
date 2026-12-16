@@ -166,10 +166,11 @@ static int restore_allocs(void** _state _CBOR_UNUSED) {
 }
 
 int main(int argc, char* argv[]) {
-  if (argc > 1)
+  if (argc > 1) {
     seed = (unsigned)strtoul(argv[1], NULL, 10);
-  else
+  } else {
     seed = (unsigned)time(NULL);
+  }
 
   const struct CMUnitTest tests[] = {
       cmocka_unit_test_setup_teardown(fuzz_nested_allocations, setup_allocs,

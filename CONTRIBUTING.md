@@ -37,7 +37,13 @@ If you do not receive a response in a few weeks, feel free to ping the PR or iss
 
 ## Coding style
 
-C++ code: `./clang-format.sh`.
+C/C++ formatting: `./clang-format.sh`.
+
+Static checks (enforces `.clang-tidy`, including curly braces on multi-line control statements):
+```bash
+cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DWITH_TESTS=ON -DWITH_EXAMPLES=ON -DWITH_BENCHMARKS=ON -DCMAKE_BUILD_TYPE=Debug -DSANITIZE=OFF
+run-clang-tidy -p build -header-filter="^$PWD/(src|test|examples|bench)/"
+```
 
 New files: start with an SPDX header (copy one from an existing file of the same type) or add the file to `REUSE.toml`. Check with [`reuse lint`](https://reuse.software/).
 
