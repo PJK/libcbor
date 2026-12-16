@@ -28,8 +28,9 @@
  */
 static size_t _cbor_builder_preallocation(
     const struct _cbor_decoder_context* ctx, size_t size, size_t item_bytes) {
-  if (size <= CBOR_MAX_UNCHECKED_DECLARED_SIZE || ctx->read == NULL)
+  if (size <= CBOR_MAX_UNCHECKED_DECLARED_SIZE || ctx->read == NULL) {
     return size;
+  }
   size_t after_header = ctx->source_size - *ctx->read - 1;
   size_t pending = _cbor_stack_pending(ctx->stack);
   size_t claimable =

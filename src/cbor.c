@@ -518,16 +518,18 @@ static void _cbor_nested_describe(cbor_item_t* item, FILE* out, int indent) {
       if (cbor_bytestring_is_indefinite(item)) {
         fprintf(out, "Indefinite, Chunks: %zu, Chunk data:\n",
                 cbor_bytestring_chunk_count(item));
-        for (size_t i = 0; i < cbor_bytestring_chunk_count(item); i++)
+        for (size_t i = 0; i < cbor_bytestring_chunk_count(item); i++) {
           _cbor_nested_describe(cbor_bytestring_chunks_handle(item)[i], out,
                                 indent + indent_offset);
+        }
       } else {
         const unsigned char* data = cbor_bytestring_handle(item);
         fprintf(out, "Definite, Length: %zuB, Data:\n",
                 cbor_bytestring_length(item));
         fprintf(out, "%*s", indent + indent_offset, " ");
-        for (size_t i = 0; i < cbor_bytestring_length(item); i++)
+        for (size_t i = 0; i < cbor_bytestring_length(item); i++) {
           fprintf(out, "%02x", (int)(data[i] & 0xff));
+        }
         fprintf(out, "\n");
       }
       break;
@@ -537,9 +539,10 @@ static void _cbor_nested_describe(cbor_item_t* item, FILE* out, int indent) {
       if (cbor_string_is_indefinite(item)) {
         fprintf(out, "Indefinite, Chunks: %zu, Chunk data:\n",
                 cbor_string_chunk_count(item));
-        for (size_t i = 0; i < cbor_string_chunk_count(item); i++)
+        for (size_t i = 0; i < cbor_string_chunk_count(item); i++) {
           _cbor_nested_describe(cbor_string_chunks_handle(item)[i], out,
                                 indent + indent_offset);
+        }
       } else {
         fprintf(out, "Definite, Length: %zuB, Codepoints: %zu, Data:\n",
                 cbor_string_length(item), cbor_string_codepoint_count(item));
@@ -564,9 +567,10 @@ static void _cbor_nested_describe(cbor_item_t* item, FILE* out, int indent) {
                 cbor_array_size(item));
       }
 
-      for (size_t i = 0; i < cbor_array_size(item); i++)
+      for (size_t i = 0; i < cbor_array_size(item); i++) {
         _cbor_nested_describe(cbor_array_handle(item)[i], out,
                               indent + indent_offset);
+      }
       break;
     }
     case CBOR_TYPE_MAP: {
@@ -602,14 +606,15 @@ static void _cbor_nested_describe(cbor_item_t* item, FILE* out, int indent) {
     case CBOR_TYPE_FLOAT_CTRL: {
       _cbor_type_marquee(out, "CBOR_TYPE_FLOAT_CTRL", indent);
       if (cbor_float_ctrl_is_ctrl(item)) {
-        if (cbor_is_bool(item))
+        if (cbor_is_bool(item)) {
           fprintf(out, "Bool: %s\n", cbor_get_bool(item) ? "true" : "false");
-        else if (cbor_is_undef(item))
+        } else if (cbor_is_undef(item)) {
           fprintf(out, "Undefined\n");
-        else if (cbor_is_null(item))
+        } else if (cbor_is_null(item)) {
           fprintf(out, "Null\n");
-        else
+        } else {
           fprintf(out, "Simple value: %d\n", cbor_ctrl_value(item));
+        }
       } else {
         fprintf(out, "Width: %dB, ", _pow(2, cbor_float_get_width(item)));
         fprintf(out, "Value: %lf\n", cbor_float_get_float(item));

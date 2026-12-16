@@ -37,7 +37,13 @@ If you do not receive a response in a few weeks, feel free to ping the PR or iss
 
 ## Coding style
 
-C++ code: `./clang-format.sh`.
+C/C++ formatting: `./clang-format.sh`.
+
+Static checks (enforces `.clang-tidy`, including curly braces on multi-line control statements):
+```bash
+cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DWITH_TESTS=ON -DWITH_EXAMPLES=ON -DWITH_BENCHMARKS=ON -DCMAKE_BUILD_TYPE=Debug -DSANITIZE=OFF
+run-clang-tidy -p build -header-filter="^$PWD/(src|test|examples|bench)/"
+```
 
 New files: start with an SPDX header (copy one from an existing file of the same type) or add the file to `REUSE.toml`. Check with [`reuse lint`](https://reuse.software/).
 
@@ -53,6 +59,18 @@ Function Doxygen strings:
  */
  bool foo(cbor_item_t *item, cbor_item_t *target_item);
 ```
+
+## Signing source releases
+
+Set `LIBCBOR_RELEASE_SIGNING_KEY` to the fingerprint of the maintainer's OpenPGP
+release key when running `release.sh`. With GnuPG and the private key available
+locally, the script creates `libcbor-X.Y.Z.tar.gz`, generates its detached
+signature `libcbor-X.Y.Z.tar.gz.asc`, and creates a signed Git release tag
+`vX.Y.Z` with the same key. Upload both archive files from the release output
+directory to the GitHub release.
+
+TODO ([#461](https://github.com/PJK/libcbor/issues/461)): Pin and publish the
+release signing key and add downstream verification instructions.
 
 ## Resources
 

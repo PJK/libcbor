@@ -95,7 +95,7 @@ jobs:
     steps:
       - checkout
       - linux-setup
-      - run: sudo NEEDRESTART_MODE=l apt-get install -y clang-format doxygen cppcheck
+      - run: sudo NEEDRESTART_MODE=l apt-get install -y clang-format clang-tidy doxygen cppcheck
       - run: cppcheck --inline-suppr --error-exitcode=1 .
       - run: bash clang-format.sh --verbose
       - run: >
@@ -106,6 +106,13 @@ jobs:
             git diff | head -n 20
             exit 1
           fi
+      - run:
+          name: Run clang-tidy
+          command: |
+            BUILD=$(mktemp -d)
+            trap 'rm -rf "$BUILD"' EXIT
+            cmake -S . -B "$BUILD" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DWITH_TESTS=ON -DWITH_EXAMPLES=ON -DWITH_BENCHMARKS=ON -DCMAKE_BUILD_TYPE=Debug -DSANITIZE=OFF
+            run-clang-tidy -p "$BUILD" -header-filter="^$PWD/(src|test|examples|bench)/"
       - run: >
           if doxygen Doxyfile 2>&1 | grep 'warning: '; then
             echo "Doxygen warning (see above) -- misformatted docs?"

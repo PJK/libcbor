@@ -6,6 +6,7 @@ Next
 ---------------------
 
 - [Fix `cbor_load` leaving `read` and `error.position` uninitialized on empty input](https://github.com/PJK/libcbor/pull/489) (by [sage-mode-hunter](https://github.com/sage-mode-hunter))
+- [Fix linking clients that define `DEBUG` against non-`DEBUG` (Release, MSVC) builds, where inline `cbor_decref` referenced `_cbor_enable_assert`](https://github.com/PJK/libcbor/pull/496) (reported by [fakstos](https://github.com/fakstos) in [#494](https://github.com/PJK/libcbor/pull/494))
 
 0.15.1 (2026-12-02)
 ---------------------

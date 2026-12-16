@@ -27,7 +27,9 @@
  * Note: this global counter is not thread-safe. If you use libcbor from
  * multiple threads, guard it with a mutex or use a per-thread budget.
  */
+#ifndef MAX_TOTAL_SIZE
 #define MAX_TOTAL_SIZE (8 * 1024 * 1024) /* 8 MiB */
+#endif
 
 static size_t allocated_bytes = 0;
 
@@ -49,6 +51,7 @@ static size_t allocated_bytes = 0;
  * size on top), so allocated_bytes over-counts. cbor_load may fail sooner
  * than strictly necessary, but the cap is always respected.
  */
+#ifndef ALLOC_SIZE
 #if defined(__APPLE__)
 #include <malloc/malloc.h>
 #define ALLOC_SIZE(ptr) malloc_size(ptr)
@@ -59,11 +62,20 @@ static size_t allocated_bytes = 0;
 #include <malloc.h>
 #define ALLOC_SIZE(ptr) _msize(ptr)
 #endif
+#endif
 
 #ifdef ALLOC_SIZE
 
+/*
+ * ALLOC_SIZE may exceed the requested size, so allocated_bytes can end up
+ * slightly above MAX_TOTAL_SIZE. Check for that before subtracting, or the
+ * unsigned difference wraps around and the cap stops applying.
+ */
 static void* capping_malloc(size_t size) {
-  if (size > MAX_TOTAL_SIZE - allocated_bytes) return NULL;
+  if (allocated_bytes > MAX_TOTAL_SIZE ||
+      size > MAX_TOTAL_SIZE - allocated_bytes) {
+    return NULL;
+  }
   void* ptr = malloc(size);
   if (ptr != NULL) allocated_bytes += ALLOC_SIZE(ptr);
   return ptr;
@@ -71,7 +83,10 @@ static void* capping_malloc(size_t size) {
 
 static void* capping_realloc(void* ptr, size_t size) {
   size_t old_size = ptr != NULL ? ALLOC_SIZE(ptr) : 0;
-  if (size > MAX_TOTAL_SIZE - allocated_bytes + old_size) return NULL;
+  size_t other_bytes = allocated_bytes - old_size;
+  if (other_bytes > MAX_TOTAL_SIZE || size > MAX_TOTAL_SIZE - other_bytes) {
+    return NULL;
+  }
   void* new_ptr = realloc(ptr, size);
   if (new_ptr != NULL) {
     allocated_bytes -= old_size;
@@ -165,4 +180,5 @@ int main(int argc, char* argv[]) {
   cbor_describe(item, stdout);
   fflush(stdout);
   cbor_decref(&item);
+  return 0;
 }

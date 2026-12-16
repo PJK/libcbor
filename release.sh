@@ -17,6 +17,16 @@ function prompt() {
 }
 # http://stackoverflow.com/questions/59895/getting-the-source-directory-of-a-bash-script-from-within
 DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
+if [ -n "${LIBCBOR_RELEASE_SIGNING_KEY:-}" ]; then
+	if ! command -v gpg >/dev/null 2>&1; then
+		echo "Error: LIBCBOR_RELEASE_SIGNING_KEY is set, but gpg was not found in PATH." >&2
+		exit 1
+	fi
+	if ! gpg --list-secret-keys -- "$LIBCBOR_RELEASE_SIGNING_KEY" >/dev/null; then
+		echo "Error: secret key '$LIBCBOR_RELEASE_SIGNING_KEY' not found in GnuPG keyring." >&2
+		exit 1
+	fi
+fi
 OUTDIR=$(mktemp -d)
 TAG_NAME="v$1"
 BRANCH_NAME="release-$1"
@@ -84,13 +94,28 @@ git checkout master
 git pull
 
 prompt "Will proceed to tag the release with $TAG_NAME."
-git tag "$TAG_NAME"
+release_commit=$(git -C "$DIR" rev-parse --verify HEAD)
+if [ -n "${LIBCBOR_RELEASE_SIGNING_KEY:-}" ]; then
+	source_archive="$OUTDIR/libcbor-$1.tar.gz"
+	git -C "$DIR" -c core.autocrlf=false -c core.eol=lf archive --format=tar.gz \
+		--prefix="libcbor-$1/" --output="$source_archive" "$release_commit"
+	gpg --local-user "$LIBCBOR_RELEASE_SIGNING_KEY" --armor --detach-sign \
+		--output "$source_archive.asc" "$source_archive"
+	git -C "$DIR" -c gpg.format=openpgp tag -s -u "$LIBCBOR_RELEASE_SIGNING_KEY" \
+		-m "Release $TAG_NAME" "$TAG_NAME" "$release_commit"
+else
+	git -C "$DIR" tag "$TAG_NAME" "$release_commit"
+fi
 git push --set-upstream origin $(git rev-parse --abbrev-ref HEAD)
 git push --tags
 
 set +x
 
 echo "Release ready in $OUTDIR"
+if [ -n "${source_archive:-}" ]; then
+	printf 'Upload these source release assets together:\n  %s\n  %s\n' \
+		"$source_archive" "$source_archive.asc"
+fi
 echo "Add the release to GitHub at https://github.com/PJK/libcbor/releases/new *now*"
 prompt "Have you added the release to https://github.com/PJK/libcbor/releases/tag/$TAG_NAME?"
 
