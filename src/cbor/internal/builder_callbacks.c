@@ -46,13 +46,17 @@ static size_t _cbor_builder_preallocation(
   if (size <= CBOR_MAX_UNCHECKED_DECLARED_SIZE || ctx->read == NULL) {
     return size;
   }
-  // Safe from underflow: the header was claimed from the input before this
-  // callback, so it is no longer than what is left.
-  size_t after_header =
-      ctx->source_size - *ctx->read - _cbor_shortest_header_size(size);
+  CBOR_ASSERT(ctx->source_size >= *ctx->read);
+  size_t remaining = ctx->source_size - *ctx->read;
   size_t pending = _cbor_stack_pending(ctx->stack);
-  size_t claimable =
-      pending < after_header ? (after_header - pending) / item_bytes : 0;
+  // Short-circuit before computing the header size when open containers
+  // already account for all remaining bytes (e.g. nested oversized claims).
+  if (pending >= remaining) {
+    return 0;
+  }
+  size_t available = remaining - pending;
+  size_t header = _cbor_shortest_header_size(size);
+  size_t claimable = available > header ? (available - header) / item_bytes : 0;
   return size < claimable ? size : claimable;
 }
 
