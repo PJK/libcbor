@@ -6,8 +6,7 @@ Next
 ---------------------
 
 - [Fix linking clients that define `DEBUG` against non-`DEBUG` (Release, MSVC) builds, where inline `cbor_decref` referenced `_cbor_enable_assert`](https://github.com/PJK/libcbor/pull/496) (reported by [fakstos](https://github.com/fakstos) in [#494](https://github.com/PJK/libcbor/pull/494))
-- [Fix `cbor_load`'s preallocation budget crediting a definite array or map header's own length bytes to its items](https://github.com/PJK/libcbor/pull/487) (by [arib06](https://github.com/arib06))
-  - For declarations above `CBOR_MAX_UNCHECKED_DECLARED_SIZE`, the budget subtracted a single byte for the header, so the 1, 2, 4, or 8 length bytes that encoded the declared count were counted as room for items. A 9-byte array header alone preallocated 8 item slots, and a 9-byte map header 4 pairs, for input that cannot hold one item. Valid input is unaffected: its items follow the header, so the budget still covers the declared size in full
+- [Fix `cbor_load` counting a definite array or map header's length bytes toward its preallocation budget](https://github.com/PJK/libcbor/pull/487) (by [arib06](https://github.com/arib06))
 
 0.15.1 (2026-12-02)
 ---------------------
