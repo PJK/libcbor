@@ -9,6 +9,7 @@ path = [
     ".circleci/**",
     ".cirrus.yml",
     ".clang-format",
+    ".clang-tidy",
     ".github/**",
     ".gitignore",
     ".gitmodules",

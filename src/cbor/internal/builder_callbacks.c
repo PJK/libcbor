@@ -43,8 +43,9 @@ static size_t _cbor_shortest_header_size(uint64_t size) {
  */
 static size_t _cbor_builder_preallocation(
     const struct _cbor_decoder_context* ctx, size_t size, size_t item_bytes) {
-  if (size <= CBOR_MAX_UNCHECKED_DECLARED_SIZE || ctx->read == NULL)
+  if (size <= CBOR_MAX_UNCHECKED_DECLARED_SIZE || ctx->read == NULL) {
     return size;
+  }
   // Safe from underflow: the header was claimed from the input before this
   // callback, so it is no longer than what is left.
   size_t after_header =

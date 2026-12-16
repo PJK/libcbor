@@ -296,15 +296,17 @@ static void test_growth_failure(void** _state _CBOR_UNUSED) {
  * Each map is the first key of the one before. */
 static void test_unchecked_claims(void** _state _CBOR_UNUSED) {
   if (CBOR_MAX_UNCHECKED_DECLARED_SIZE == 0 ||
-      CBOR_MAX_UNCHECKED_DECLARED_SIZE > 4096)
+      CBOR_MAX_UNCHECKED_DECLARED_SIZE > 4096) {
     skip();
+  }
   unsigned char header[9];
   size_t header_size =
       cbor_encode_map_start(CBOR_MAX_UNCHECKED_DECLARED_SIZE, header, 9);
   size_t size = 100 * header_size;
   unsigned char* data = malloc(size);
-  for (size_t i = 0; i < 100; i++)
+  for (size_t i = 0; i < 100; i++) {
     memcpy(data + i * header_size, header, header_size);
+  }
   assert_truncated(data, size);
   assert_true(total_requested <=
               100 *

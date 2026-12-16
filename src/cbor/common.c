@@ -13,10 +13,6 @@
 #include "strings.h"
 #include "tags.h"
 
-#ifdef DEBUG
-bool _cbor_enable_assert = true;
-#endif
-
 cbor_type cbor_typeof(const cbor_item_t* item) {
   CBOR_ASSERT(item != NULL);
   CBOR_ASSERT_VALID_TYPE(item->type);
@@ -271,11 +267,13 @@ bool cbor_structurally_equal(const cbor_item_t* item1,
     case CBOR_TYPE_BYTESTRING: {
       /* Definite vs. indefinite encoding is structurally distinct */
       if (cbor_bytestring_is_definite(item1) !=
-          cbor_bytestring_is_definite(item2))
+          cbor_bytestring_is_definite(item2)) {
         return false;
+      }
       if (cbor_bytestring_is_definite(item1)) {
-        if (cbor_bytestring_length(item1) != cbor_bytestring_length(item2))
+        if (cbor_bytestring_length(item1) != cbor_bytestring_length(item2)) {
           return false;
+        }
         // Empty bytestrings may have a NULL handle
         if (cbor_bytestring_length(item1) == 0) return true;
         return memcmp(item1->data, item2->data,
@@ -286,19 +284,22 @@ bool cbor_structurally_equal(const cbor_item_t* item1,
         if (count != cbor_bytestring_chunk_count(item2)) return false;
         cbor_item_t** c1 = cbor_bytestring_chunks_handle(item1);
         cbor_item_t** c2 = cbor_bytestring_chunks_handle(item2);
-        for (size_t i = 0; i < count; i++)
+        for (size_t i = 0; i < count; i++) {
           if (!cbor_structurally_equal(c1[i], c2[i])) return false;
+        }
         return true;
       }
     }
 
     case CBOR_TYPE_STRING: {
       /* Definite vs. indefinite encoding is structurally distinct */
-      if (cbor_string_is_definite(item1) != cbor_string_is_definite(item2))
+      if (cbor_string_is_definite(item1) != cbor_string_is_definite(item2)) {
         return false;
+      }
       if (cbor_string_is_definite(item1)) {
-        if (cbor_string_length(item1) != cbor_string_length(item2))
+        if (cbor_string_length(item1) != cbor_string_length(item2)) {
           return false;
+        }
         // Empty strings may have a NULL handle
         if (cbor_string_length(item1) == 0) return true;
         return memcmp(item1->data, item2->data, cbor_string_length(item1)) == 0;
@@ -308,29 +309,33 @@ bool cbor_structurally_equal(const cbor_item_t* item1,
         if (count != cbor_string_chunk_count(item2)) return false;
         cbor_item_t** c1 = cbor_string_chunks_handle(item1);
         cbor_item_t** c2 = cbor_string_chunks_handle(item2);
-        for (size_t i = 0; i < count; i++)
+        for (size_t i = 0; i < count; i++) {
           if (!cbor_structurally_equal(c1[i], c2[i])) return false;
+        }
         return true;
       }
     }
 
     case CBOR_TYPE_ARRAY: {
       /* Definite vs. indefinite encoding is structurally distinct */
-      if (cbor_array_is_definite(item1) != cbor_array_is_definite(item2))
+      if (cbor_array_is_definite(item1) != cbor_array_is_definite(item2)) {
         return false;
+      }
       size_t size = cbor_array_size(item1);
       if (size != cbor_array_size(item2)) return false;
       cbor_item_t** h1 = cbor_array_handle(item1);
       cbor_item_t** h2 = cbor_array_handle(item2);
-      for (size_t i = 0; i < size; i++)
+      for (size_t i = 0; i < size; i++) {
         if (!cbor_structurally_equal(h1[i], h2[i])) return false;
+      }
       return true;
     }
 
     case CBOR_TYPE_MAP: {
       /* Definite vs. indefinite encoding is structurally distinct */
-      if (cbor_map_is_definite(item1) != cbor_map_is_definite(item2))
+      if (cbor_map_is_definite(item1) != cbor_map_is_definite(item2)) {
         return false;
+      }
       size_t size = cbor_map_size(item1);
       if (size != cbor_map_size(item2)) return false;
       /*
@@ -340,10 +345,12 @@ bool cbor_structurally_equal(const cbor_item_t* item1,
        */
       struct cbor_pair* p1 = cbor_map_handle(item1);
       struct cbor_pair* p2 = cbor_map_handle(item2);
-      for (size_t i = 0; i < size; i++)
+      for (size_t i = 0; i < size; i++) {
         if (!cbor_structurally_equal(p1[i].key, p2[i].key) ||
-            !cbor_structurally_equal(p1[i].value, p2[i].value))
+            !cbor_structurally_equal(p1[i].value, p2[i].value)) {
           return false;
+        }
+      }
       return true;
     }
 
@@ -360,8 +367,9 @@ bool cbor_structurally_equal(const cbor_item_t* item1,
     case CBOR_TYPE_FLOAT_CTRL: {
       /* Encoding width (CBOR_FLOAT_0/16/32/64) is part of structural identity
        */
-      if (cbor_float_get_width(item1) != cbor_float_get_width(item2))
+      if (cbor_float_get_width(item1) != cbor_float_get_width(item2)) {
         return false;
+      }
       if (cbor_float_ctrl_is_ctrl(item1)) {
         /* Simple/ctrl values: compare control byte */
         return cbor_ctrl_value(item1) == cbor_ctrl_value(item2);

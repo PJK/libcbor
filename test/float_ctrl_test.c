@@ -251,31 +251,29 @@ static void test_reserved_simple_value(void** _state _CBOR_UNUSED) {
 unsigned char bool_data[] = {0xF4, 0xF5};
 
 static void test_bool(void** _state _CBOR_UNUSED) {
-  _CBOR_TEST_DISABLE_ASSERT({
-    float_ctrl = cbor_load(bool_data, 1, &res);
-    assert_true(cbor_isa_float_ctrl(float_ctrl));
-    assert_true(cbor_float_ctrl_is_ctrl(float_ctrl));
-    assert_true(cbor_float_get_width(float_ctrl) == CBOR_FLOAT_0);
-    assert_true(cbor_is_bool(float_ctrl));
-    assert_false(cbor_get_bool(float_ctrl));
-    cbor_set_bool(float_ctrl, true);
-    assert_true(cbor_get_bool(float_ctrl));
-    assert_true(isnan(cbor_float_get_float(float_ctrl)));
-    cbor_decref(&float_ctrl);
-    assert_null(float_ctrl);
+  float_ctrl = cbor_load(bool_data, 1, &res);
+  assert_true(cbor_isa_float_ctrl(float_ctrl));
+  assert_true(cbor_float_ctrl_is_ctrl(float_ctrl));
+  assert_true(cbor_float_get_width(float_ctrl) == CBOR_FLOAT_0);
+  assert_true(cbor_is_bool(float_ctrl));
+  assert_false(cbor_get_bool(float_ctrl));
+  cbor_set_bool(float_ctrl, true);
+  assert_true(cbor_get_bool(float_ctrl));
+  assert_true(isnan(cbor_float_get_float(float_ctrl)));
+  cbor_decref(&float_ctrl);
+  assert_null(float_ctrl);
 
-    float_ctrl = cbor_load(bool_data + 1, 1, &res);
-    assert_true(cbor_isa_float_ctrl(float_ctrl));
-    assert_true(cbor_float_ctrl_is_ctrl(float_ctrl));
-    assert_true(cbor_float_get_width(float_ctrl) == CBOR_FLOAT_0);
-    assert_true(cbor_is_bool(float_ctrl));
-    assert_true(cbor_get_bool(float_ctrl));
-    cbor_set_bool(float_ctrl, false);
-    assert_false(cbor_get_bool(float_ctrl));
-    assert_true(isnan(cbor_float_get_float(float_ctrl)));
-    cbor_decref(&float_ctrl);
-    assert_null(float_ctrl);
-  });
+  float_ctrl = cbor_load(bool_data + 1, 1, &res);
+  assert_true(cbor_isa_float_ctrl(float_ctrl));
+  assert_true(cbor_float_ctrl_is_ctrl(float_ctrl));
+  assert_true(cbor_float_get_width(float_ctrl) == CBOR_FLOAT_0);
+  assert_true(cbor_is_bool(float_ctrl));
+  assert_true(cbor_get_bool(float_ctrl));
+  cbor_set_bool(float_ctrl, false);
+  assert_false(cbor_get_bool(float_ctrl));
+  assert_true(isnan(cbor_float_get_float(float_ctrl)));
+  cbor_decref(&float_ctrl);
+  assert_null(float_ctrl);
 }
 
 static void test_float_ctrl_creation(void** _state _CBOR_UNUSED) {

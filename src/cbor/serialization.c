@@ -47,16 +47,17 @@ const uint64_t kMaxEmbeddedInt = 23;
 /** How many bytes will a tag for a nested item of a given `size` take when
  * encoded.*/
 size_t _cbor_encoded_header_size(uint64_t size) {
-  if (size <= kMaxEmbeddedInt)
+  if (size <= kMaxEmbeddedInt) {
     return 1;
-  else if (size <= UINT8_MAX)
+  } else if (size <= UINT8_MAX) {
     return 2;
-  else if (size <= UINT16_MAX)
+  } else if (size <= UINT16_MAX) {
     return 3;
-  else if (size <= UINT32_MAX)
+  } else if (size <= UINT32_MAX) {
     return 5;
-  else
+  } else {
     return 9;
+  }
 }
 
 size_t cbor_serialized_size(const cbor_item_t* item) {
