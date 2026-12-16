@@ -69,8 +69,9 @@ size_t _cbor_encode_byte(uint8_t value, unsigned char* buffer,
   if (buffer_size >= 1) {
     buffer[0] = value;
     return 1;
-  } else
+  } else {
     return 0;
+  }
 }
 
 size_t cbor_encode_indef_bytestring_start(unsigned char* buffer,

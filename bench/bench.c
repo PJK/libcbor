@@ -147,8 +147,9 @@ static void load_data_files(const char* dir) {
     struct input* in = new_input(data_files[i], 0);
     unsigned char chunk[4096];
     size_t n;
-    while ((n = fread(chunk, 1, sizeof(chunk), f)) > 0)
+    while ((n = fread(chunk, 1, sizeof(chunk), f)) > 0) {
       buffer_append(&in->bytes, chunk, n);
+    }
     CHECK(!ferror(f));
     fclose(f);
   }
@@ -195,8 +196,9 @@ static void gen_strings(struct buffer* b) {
 
 static void gen_floats(struct buffer* b) {
   EMIT(b, cbor_encode_array_start(1000, tail, avail));
-  for (size_t i = 0; i < 1000; i++)
+  for (size_t i = 0; i < 1000; i++) {
     EMIT(b, cbor_encode_double((double)i * 1.25 + 0.1, tail, avail));
+  }
 }
 
 static void gen_bytes(struct buffer* b) {
@@ -222,8 +224,9 @@ static void gen_tiny_nested(struct buffer* b) {
 
 /* 2000 nested one-element arrays, just under CBOR_MAX_STACK_SIZE (2048). */
 static void gen_deep(struct buffer* b) {
-  for (size_t i = 0; i < 2000; i++)
+  for (size_t i = 0; i < 2000; i++) {
     EMIT(b, cbor_encode_array_start(1, tail, avail));
+  }
   EMIT(b, cbor_encode_uint8(0, tail, avail));
 }
 
@@ -257,8 +260,9 @@ static void gen_hostile_claim(struct buffer* b) {
 
 /* 409 nested headers declaring 2^20 items each (#431). */
 static void gen_hostile_nested_claims(struct buffer* b) {
-  for (size_t i = 0; i < 409; i++)
+  for (size_t i = 0; i < 409; i++) {
     EMIT(b, cbor_encode_array_start(1u << 20, tail, avail));
+  }
 }
 
 static void generate_inputs(void) {
@@ -421,8 +425,9 @@ static bool record_tape(const struct input* in, struct tape* t) {
     size_t before = t->count;
     struct cbor_decoder_result res = cbor_stream_decode(
         in->bytes.data + offset, in->bytes.size - offset, &callbacks, t);
-    if (res.status != CBOR_DECODER_FINISHED || t->count != before + 1)
+    if (res.status != CBOR_DECODER_FINISHED || t->count != before + 1) {
       return false;
+    }
     offset += res.read;
 
     const struct event* e = &t->events[before];
@@ -451,8 +456,9 @@ static bool record_tape(const struct input* in, struct tape* t) {
         break;
     }
     if (expects > 0) {
-      if (depth == sizeof(depth_pending) / sizeof(depth_pending[0]))
+      if (depth == sizeof(depth_pending) / sizeof(depth_pending[0])) {
         return false;
+      }
       depth_pending[depth++] = expects;
       continue;
     }
@@ -726,8 +732,9 @@ static bool setup_items(struct state* s) {
   if (!setup_tape(s)) return false;
   s->items = xmalloc(s->tape.items * sizeof(cbor_item_t*));
   size_t pos = 0;
-  for (size_t i = 0; i < s->tape.items; i++)
+  for (size_t i = 0; i < s->tape.items; i++) {
     s->items[s->item_count++] = build_item(&s->tape, &pos);
+  }
   return true;
 }
 
@@ -838,8 +845,9 @@ static size_t for_each_case(char** names, int name_count,
       char name[128];
       case_name(&c, name, sizeof(name));
       bool selected = name_count == 0;
-      for (int n = 0; n < name_count && !selected; n++)
+      for (int n = 0; n < name_count && !selected; n++) {
         selected = strcmp(names[n], name) == 0;
+      }
       if (!selected) continue;
       struct state s = {0};
       s.input = c.input;
@@ -852,8 +860,9 @@ static size_t for_each_case(char** names, int name_count,
       teardown(&s);
     }
   }
-  if (name_count > 0 && matched != (size_t)name_count)
+  if (name_count > 0 && matched != (size_t)name_count) {
     die("unknown case; see `libcbor_bench list`");
+  }
   return matched;
 }
 
@@ -937,8 +946,9 @@ static void do_alloc(const struct bench_case* c, struct state* s,
   printf("%s\treallocs\t%zu\n", name, counters.reallocs);
   printf("%s\talloc_bytes\t%zu\n", name, counters.bytes);
   printf("%s\tpeak_bytes\t%zu\n", name, counters.peak - live);
-  if (counters.live != live)
+  if (counters.live != live) {
     die("%s leaked %zu bytes", name, counters.live - live);
+  }
 }
 
 static double now_ns(void) {
@@ -992,8 +1002,9 @@ static void do_check(const struct bench_case* c, struct state* s,
   if (c->op->run == run_encode) {
     size = encode_tape(&s->tape, s->out, s->out_size);
   } else {
-    for (size_t i = 0; i < s->item_count; i++)
+    for (size_t i = 0; i < s->item_count; i++) {
       size += cbor_serialize(s->items[i], s->out + size, s->out_size - size);
+    }
   }
   if (size != s->input->bytes.size ||
       memcmp(s->out, s->input->bytes.data, size) != 0) {

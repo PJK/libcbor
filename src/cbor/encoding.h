@@ -104,19 +104,24 @@ _CBOR_NODISCARD CBOR_EXPORT size_t cbor_encode_undef(unsigned char*, size_t);
  * unambiguously encoded. The behavior is as follows:
  *  - Infinity, NaN are preserved
  *  - Zero is preserved
- *  - Denormalized numbers keep their sign bit and 10 most significant bit of
- * the significand
+ *  - Denormalized (subnormal) single-precision numbers are far below the
+ *    smallest half-precision subnormal and encode as zero with the sign bit
+ *    preserved
  *  - All other numbers
- *   - If the logical value of the exponent is < -24, the output is zero
- *   - If the logical value of the exponent is between -23 and -14, the output
- *     is cut off to represent the 'magnitude' of the input, by which we
- *     mean (-1)^{signbit} x 1.0e{exponent}. The value in the significand is
- * lost.
+ *   - If the logical value of the exponent is < -25 (i.e. the magnitude is
+ *     below 2^-25, half the smallest half-precision subnormal), the output is
+ *     zero with the sign bit preserved
+ *   - If the logical value of the exponent is between -25 and -15, the output
+ *     is a half-precision subnormal: the magnitude is rounded to a multiple
+ *     of 2^-24, with ties rounded away from zero. Values in [2^-25, 2^-24)
+ *     round up to 2^-24, and values just below 2^-14 may round up to the
+ *     smallest normal half-float, 2^-14
  *   - If the logical value of the exponent is > 15 (i.e. the magnitude is
  *     >= 65536, beyond the largest finite half-float 65504), the output is
  *     infinity with the sign bit preserved
  *   - In all other cases, the sign bit, the exponent, and 10 most significant
- * bits of the significand are kept
+ *     bits of the significand are kept (the remaining bits are truncated, not
+ *     rounded)
  *
  * Note: NaN sign and the top 10 bits of the payload are preserved. Signaling
  * NaN payloads are preserved on a best-effort basis: some CPUs quiet them
