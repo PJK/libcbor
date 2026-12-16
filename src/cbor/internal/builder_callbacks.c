@@ -19,12 +19,9 @@
 #include "map_utils.h"
 #include "unicode.h"
 
-/** Bytes of the shortest header that can declare \p size items
- *
- * A longer, non-canonical encoding of the same count only leaves fewer bytes
- * for the items, so this never over-counts the header. Mirrors
- * `_cbor_encoded_header_size`, which the serializer keeps to itself.
- */
+/** Minimum CBOR header bytes needed to encode \p size (mirrors
+ * `_cbor_encoded_header_size`). Exact for canonical headers; non-canonical
+ * overlong headers only leave their extra bytes in the budget. */
 static size_t _cbor_shortest_header_size(uint64_t size) {
   if (size <= 23) return 1;
   if (size <= UINT8_MAX) return 2;
@@ -33,14 +30,10 @@ static size_t _cbor_shortest_header_size(uint64_t size) {
   return 9;
 }
 
-/**
- * Number of items to preallocate for a definite array or map declaring \p size
- * items of at least \p item_bytes bytes each
- *
- * Above `CBOR_MAX_UNCHECKED_DECLARED_SIZE`, at most as many as fit in the
- * input after this item's header and one byte for each item the open
- * containers still expect.
- */
+/** Items to preallocate for a definite array or map declaring \p size items
+ * of at least \p item_bytes bytes each, bounded above
+ * `CBOR_MAX_UNCHECKED_DECLARED_SIZE` by remaining input after this header and
+ * pending items in open containers. */
 static size_t _cbor_builder_preallocation(
     const struct _cbor_decoder_context* ctx, size_t size, size_t item_bytes) {
   if (size <= CBOR_MAX_UNCHECKED_DECLARED_SIZE || ctx->read == NULL) {
@@ -49,8 +42,7 @@ static size_t _cbor_builder_preallocation(
   CBOR_ASSERT(ctx->source_size >= *ctx->read);
   size_t remaining = ctx->source_size - *ctx->read;
   size_t pending = _cbor_stack_pending(ctx->stack);
-  // Short-circuit before computing the header size when open containers
-  // already account for all remaining bytes (e.g. nested oversized claims).
+  // Skip header-size computation when open containers already claim the rest.
   if (pending >= remaining) {
     return 0;
   }
