@@ -24,7 +24,7 @@ jobs:
     steps:
       # Missing if the comparison failed before writing a report.
       - id: download
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         continue-on-error: true
         with:
           name: bench-report
