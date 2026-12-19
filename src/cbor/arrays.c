@@ -66,14 +66,11 @@ bool cbor_array_push(cbor_item_t* array, cbor_item_t* pushee) {
   } else {
     /* Exponential realloc */
     if (metadata->end_ptr >= metadata->allocated) {
-      // Check for overflows first
-      if (!_cbor_safe_to_multiply(CBOR_BUFFER_GROWTH, metadata->allocated)) {
+      size_t new_allocation = _cbor_grown_capacity(
+          metadata->allocated, SIZE_MAX / sizeof(cbor_item_t*));
+      if (new_allocation == 0) {
         return false;
       }
-
-      size_t new_allocation = metadata->allocated == 0
-                                  ? 1
-                                  : CBOR_BUFFER_GROWTH * metadata->allocated;
 
       unsigned char* new_data = _cbor_realloc_multiple(
           array->data, sizeof(cbor_item_t*), new_allocation);
@@ -96,6 +93,9 @@ bool _cbor_array_grow_definite(cbor_item_t* array, size_t limit) {
   struct _cbor_array_metadata* metadata = &array->metadata.array_metadata;
   CBOR_ASSERT(metadata->end_ptr == metadata->allocated);
   size_t new_allocation = _cbor_grown_capacity(metadata->allocated, limit);
+  if (new_allocation == 0) {
+    return false;
+  }
   cbor_item_t** new_data =
       _cbor_realloc_multiple(array->data, sizeof(cbor_item_t*), new_allocation);
   if (new_data == NULL) {

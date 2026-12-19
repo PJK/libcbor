@@ -24,7 +24,11 @@ _CBOR_NODISCARD
 size_t _cbor_safe_signaling_add(size_t a, size_t b);
 
 /** Capacity to grow a full buffer to: `CBOR_BUFFER_GROWTH` times
- * \p capacity, but at least \p capacity + 1 and at most \p limit */
+ * \p capacity, but at least \p capacity + 1 and at most \p limit
+ *
+ * @return The new capacity, in (\p capacity, \p limit], or 0 if
+ * \p capacity >= \p limit and the buffer cannot grow
+ */
 _CBOR_NODISCARD
 size_t _cbor_grown_capacity(size_t capacity, size_t limit);
 

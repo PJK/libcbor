@@ -38,12 +38,22 @@ size_t _cbor_safe_signaling_add(size_t a, size_t b) {
 }
 
 size_t _cbor_grown_capacity(size_t capacity, size_t limit) {
-  CBOR_ASSERT(capacity < limit);
-  size_t grown = _cbor_safe_to_multiply(CBOR_BUFFER_GROWTH, capacity)
-                     ? CBOR_BUFFER_GROWTH * capacity
-                     : SIZE_MAX;
+  if (capacity >= limit) return 0;
+  // capacity < limit <= SIZE_MAX, so capacity + 1 cannot overflow
+
+  // CBOR_BUFFER_GROWTH may be a decimal, so multiply in floating point. Only
+  // products in [0, 2^(bits - 1)) are converted back: the bound is a power of
+  // two, so it is exact as a double, and every value below it fits size_t.
+  // Anything else (including NaN) saturates to limit.
+  const double conversion_bound = (double)(SIZE_MAX / 2 + 1);
+  double product = (double)capacity * CBOR_BUFFER_GROWTH;
+  size_t grown = limit;
+  if (product >= 0.0 && product < conversion_bound && (size_t)product < limit) {
+    grown = (size_t)product;
+  }
+  // Always make progress, even if the factor rounds down to no growth
   if (grown <= capacity) grown = capacity + 1;
-  return grown < limit ? grown : limit;
+  return grown;
 }
 
 void* _cbor_alloc_multiple(size_t item_size, size_t item_count) {

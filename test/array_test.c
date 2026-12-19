@@ -266,6 +266,19 @@ static void test_indef_array_decode(void** _state _CBOR_UNUSED) {
       4, MALLOC, MALLOC, MALLOC, REALLOC_FAIL);
 }
 
+static void test_indefinite_growth(void** _state _CBOR_UNUSED) {
+  cbor_item_t* array = cbor_new_indefinite_array();
+  for (uint8_t i = 0; i < 100; i++) {
+    assert_true(cbor_array_push(array, cbor_move(cbor_build_uint8(i))));
+    assert_true(cbor_array_allocated(array) >= cbor_array_size(array));
+  }
+  assert_size_equal(cbor_array_size(array), 100);
+  for (uint8_t i = 0; i < 100; i++) {
+    assert_uint8(cbor_array_handle(array)[i], i);
+  }
+  cbor_decref(&array);
+}
+
 int main(void) {
   const struct CMUnitTest tests[] = {
       cmocka_unit_test(test_empty_array),
@@ -282,6 +295,7 @@ int main(void) {
       cmocka_unit_test(test_definite_array_zero_size_malloc_null),
       cmocka_unit_test(test_array_push),
       cmocka_unit_test(test_indef_array_decode),
+      cmocka_unit_test(test_indefinite_growth),
   };
 
   return cmocka_run_group_tests(tests, NULL, NULL);

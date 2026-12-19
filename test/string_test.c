@@ -473,6 +473,20 @@ static void test_set_handle_invalid_utf(void** _state _CBOR_UNUSED) {
   cbor_decref(&string);
 }
 
+static void test_indefinite_growth(void** _state _CBOR_UNUSED) {
+  string = cbor_new_indefinite_string();
+  for (size_t i = 0; i < 100; i++) {
+    assert_true(
+        cbor_string_add_chunk(string, cbor_move(cbor_build_string("a"))));
+  }
+  assert_size_equal(cbor_string_chunk_count(string), 100);
+  for (size_t i = 0; i < 100; i++) {
+    assert_size_equal(cbor_string_length(cbor_string_chunks_handle(string)[i]),
+                      1);
+  }
+  cbor_decref(&string);
+}
+
 int main(void) {
   const struct CMUnitTest tests[] = {
       cmocka_unit_test(test_empty_string),
@@ -496,6 +510,7 @@ int main(void) {
       cmocka_unit_test(test_set_handle),
       cmocka_unit_test(test_set_handle_multibyte_codepoint),
       cmocka_unit_test(test_set_handle_invalid_utf),
+      cmocka_unit_test(test_indefinite_growth),
   };
   return cmocka_run_group_tests(tests, NULL, NULL);
 }

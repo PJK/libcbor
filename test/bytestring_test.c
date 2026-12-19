@@ -397,6 +397,21 @@ static void test_bytestring_add_chunk(void** _state _CBOR_UNUSED) {
       5, MALLOC, MALLOC, MALLOC, MALLOC, REALLOC_FAIL);
 }
 
+static void test_indefinite_growth(void** _state _CBOR_UNUSED) {
+  cbor_item_t* bytestring = cbor_new_indefinite_bytestring();
+  for (size_t i = 0; i < 100; i++) {
+    assert_true(cbor_bytestring_add_chunk(
+        bytestring, cbor_move(cbor_build_bytestring((cbor_data) "a", 1))));
+  }
+  assert_size_equal(cbor_bytestring_chunk_count(bytestring), 100);
+  for (size_t i = 0; i < 100; i++) {
+    assert_size_equal(
+        cbor_bytestring_length(cbor_bytestring_chunks_handle(bytestring)[i]),
+        1);
+  }
+  cbor_decref(&bytestring);
+}
+
 int main(void) {
   const struct CMUnitTest tests[] = {
       cmocka_unit_test(test_empty_bs),
@@ -416,6 +431,7 @@ int main(void) {
       cmocka_unit_test(test_bytestring_creation),
       cmocka_unit_test(test_bytestring_zero_length_malloc_null),
       cmocka_unit_test(test_bytestring_add_chunk),
+      cmocka_unit_test(test_indefinite_growth),
   };
   return cmocka_run_group_tests(tests, NULL, NULL);
 }
