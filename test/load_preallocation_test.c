@@ -294,8 +294,9 @@ static void test_growth_failure(void** _state _CBOR_UNUSED) {
   }
 }
 
+#ifndef CBOR_TEST_SHARED_LIB
 /* Growing a full definite container to a limit it already reached fails
- * without changing it */
+ * without changing it. Uses internal functions that shared builds hide. */
 static void test_grow_definite_at_limit(void** _state _CBOR_UNUSED) {
   cbor_item_t* array = cbor_new_definite_array(1);
   assert_true(cbor_array_push(array, cbor_move(cbor_build_uint8(1))));
@@ -311,6 +312,7 @@ static void test_grow_definite_at_limit(void** _state _CBOR_UNUSED) {
   assert_size_equal(cbor_map_allocated(map), 1);
   cbor_decref(&map);
 }
+#endif
 
 /* Up to CBOR_MAX_UNCHECKED_DECLARED_SIZE, the declared size is preallocated.
  * Each map is the first key of the one before. */
@@ -566,7 +568,9 @@ int main(void) {
       cmocka_unit_test(test_chained_claims),
       cmocka_unit_test(test_same_errors),
       cmocka_unit_test(test_growth_failure),
+#ifndef CBOR_TEST_SHARED_LIB
       cmocka_unit_test(test_grow_definite_at_limit),
+#endif
       cmocka_unit_test(test_unchecked_claims),
       cmocka_unit_test(test_header_width_boundaries),
 #ifdef EIGHT_BYTE_SIZE_T
