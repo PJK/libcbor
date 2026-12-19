@@ -24,6 +24,7 @@ void assert_describe_result(cbor_item_t* item, char* expected_result) {
   assert_non_null(output);
   size_t output_size = fread(output, sizeof(char), buffer_size, outfile);
   output[output_size] = '\0';
+  assert_int_equal(output_size, strlen(expected_result));
   assert_string_equal(output, expected_result);
   assert_true(feof(outfile));
   free(output);
@@ -127,6 +128,44 @@ static void test_multibyte_string(void** _state _CBOR_UNUSED) {
       item,
       "[CBOR_TYPE_STRING] Definite, Length: 13B, Codepoints: 9, Data:\n"
       "    \xc5\xa0t\xc4\x9bst\xc3\xad\xc4\x8dko\n");
+  cbor_decref(&item);
+}
+
+static void test_control_characters_in_string(void** _state _CBOR_UNUSED) {
+  // C0 controls and DEL are valid UTF-8; exercise them and their boundaries.
+  cbor_item_t* item = cbor_build_stringn("a\x00\t\n\r\x1b\x1f ~\x7f\\x00z", 15);
+  assert_describe_result(
+      item,
+      "[CBOR_TYPE_STRING] Definite, Length: 15B, Codepoints: 15, Data:\n"
+      "    a\\x00\\x09\\x0a\\x0d\\x1b\\x1f ~\\x7f\\\\x00z\n");
+  cbor_decref(&item);
+}
+
+static void test_control_characters_in_indefinite_string(
+    void** _state _CBOR_UNUSED) {
+  cbor_item_t* item = cbor_new_indefinite_string();
+  assert_true(cbor_string_add_chunk(
+      item, cbor_move(cbor_build_stringn("ok\x1b[2K", 6))));
+  assert_true(
+      cbor_string_add_chunk(item, cbor_move(cbor_build_string("a\\b\n"))));
+  assert_describe_result(
+      item,
+      "[CBOR_TYPE_STRING] Indefinite, Chunks: 2, Chunk data:\n"
+      "    [CBOR_TYPE_STRING] Definite, Length: 6B, Codepoints: 6, Data:\n"
+      "        ok\\x1b[2K\n"
+      "    [CBOR_TYPE_STRING] Definite, Length: 4B, Codepoints: 4, Data:\n"
+      "        a\\\\b\\x0a\n");
+  cbor_decref(&item);
+}
+
+static void test_invalid_utf8_string(void** _state _CBOR_UNUSED) {
+  // Decoders check well-formedness only; bytes above 0x7F pass through
+  // verbatim while C0 controls are still escaped.
+  cbor_item_t* item = cbor_build_stringn("\x80\xff\x1b", 3);
+  assert_describe_result(
+      item,
+      "[CBOR_TYPE_STRING] Definite, Length: 3B, Codepoints: 0, Data:\n"
+      "    \x80\xff\\x1b\n");
   cbor_decref(&item);
 }
 
@@ -240,6 +279,9 @@ int main(void) {
       cmocka_unit_test(test_empty_definite_string),
       cmocka_unit_test(test_indefinite_string),
       cmocka_unit_test(test_multibyte_string),
+      cmocka_unit_test(test_control_characters_in_string),
+      cmocka_unit_test(test_control_characters_in_indefinite_string),
+      cmocka_unit_test(test_invalid_utf8_string),
       cmocka_unit_test(test_definite_array),
       cmocka_unit_test(test_indefinite_array),
       cmocka_unit_test(test_definite_map),

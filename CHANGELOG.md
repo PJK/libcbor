@@ -8,6 +8,7 @@ Next
 - [Fix `cbor_load` leaving `read` and `error.position` uninitialized on empty input](https://github.com/PJK/libcbor/pull/489) (by [sage-mode-hunter](https://github.com/sage-mode-hunter))
 - [Fix linking clients that define `DEBUG` against non-`DEBUG` (Release, MSVC) builds, where inline `cbor_decref` referenced `_cbor_enable_assert`](https://github.com/PJK/libcbor/pull/496) (reported by [fakstos](https://github.com/fakstos) in [#494](https://github.com/PJK/libcbor/pull/494))
 - [Fix `cbor_load` counting a definite array or map header's length bytes toward its preallocation budget](https://github.com/PJK/libcbor/pull/487) (by [arib06](https://github.com/arib06))
+- [Escape C0 control characters, `DEL`, and backslashes in `cbor_describe` string output](https://github.com/PJK/libcbor/pull/488) (by [sage-mode-hunter](https://github.com/sage-mode-hunter))
 
 0.15.1 (2026-12-02)
 ---------------------
