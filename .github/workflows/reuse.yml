@@ -6,6 +6,6 @@ jobs:
   reuse:
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
     - name: Lint
-      run: pipx run --spec reuse==6.2.0 reuse lint
+      run: pipx run --spec reuse==6.3.0 reuse lint
