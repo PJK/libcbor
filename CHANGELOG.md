@@ -5,6 +5,9 @@ Template:
 Next
 ---------------------
 
+0.15.2 (2026-12-19)
+---------------------
+
 - [Fix heap buffer overflow in indefinite arrays, maps, strings, and byte strings when built with a `CBOR_BUFFER_GROWTH` below 2](https://github.com/PJK/libcbor/security/advisories/GHSA-jjp4-73pq-ppx9)
   - Configuration now rejects `CBOR_BUFFER_GROWTH` values that are not decimal numbers greater than 1
 - [Fix `cbor_load` leaving `read` and `error.position` uninitialized on empty input](https://github.com/PJK/libcbor/pull/489) (by [sage-mode-hunter](https://github.com/sage-mode-hunter))
