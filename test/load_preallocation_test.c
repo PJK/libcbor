@@ -11,7 +11,9 @@
 
 #include "assertions.h"
 #include "cbor.h"
+#include "cbor/internal/array_utils.h"
 #include "cbor/internal/builder_callbacks.h"
+#include "cbor/internal/map_utils.h"
 #include "cbor/internal/stack.h"
 #include "test_allocator.h"
 
@@ -292,6 +294,24 @@ static void test_growth_failure(void** _state _CBOR_UNUSED) {
   }
 }
 
+/* Growing a full definite container to a limit it already reached fails
+ * without changing it */
+static void test_grow_definite_at_limit(void** _state _CBOR_UNUSED) {
+  cbor_item_t* array = cbor_new_definite_array(1);
+  assert_true(cbor_array_push(array, cbor_move(cbor_build_uint8(1))));
+  assert_false(_cbor_array_grow_definite(array, 1));
+  assert_size_equal(cbor_array_allocated(array), 1);
+  cbor_decref(&array);
+
+  cbor_item_t* map = cbor_new_definite_map(1);
+  assert_true(cbor_map_add(
+      map, (struct cbor_pair){.key = cbor_move(cbor_build_uint8(1)),
+                              .value = cbor_move(cbor_build_uint8(2))}));
+  assert_false(_cbor_map_grow_definite(map, 1));
+  assert_size_equal(cbor_map_allocated(map), 1);
+  cbor_decref(&map);
+}
+
 /* Up to CBOR_MAX_UNCHECKED_DECLARED_SIZE, the declared size is preallocated.
  * Each map is the first key of the one before. */
 static void test_unchecked_claims(void** _state _CBOR_UNUSED) {
@@ -546,6 +566,7 @@ int main(void) {
       cmocka_unit_test(test_chained_claims),
       cmocka_unit_test(test_same_errors),
       cmocka_unit_test(test_growth_failure),
+      cmocka_unit_test(test_grow_definite_at_limit),
       cmocka_unit_test(test_unchecked_claims),
       cmocka_unit_test(test_header_width_boundaries),
 #ifdef EIGHT_BYTE_SIZE_T

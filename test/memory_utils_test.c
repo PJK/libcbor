@@ -58,11 +58,23 @@ static void test_alloc_multiple(void** _state _CBOR_UNUSED) {
 static void test_grown_capacity(void** _state _CBOR_UNUSED) {
   assert_size_equal(_cbor_grown_capacity(0, 10), 1);
   assert_size_equal(_cbor_grown_capacity(1, 2), 2);
-  assert_size_equal(_cbor_grown_capacity(4, 1000),
-                    CBOR_BUFFER_GROWTH > 1 ? 4 * CBOR_BUFFER_GROWTH : 5);
+  const size_t scaled = (size_t)(4 * CBOR_BUFFER_GROWTH);
+  assert_size_equal(_cbor_grown_capacity(4, 1000), scaled > 4 ? scaled : 5);
   assert_size_equal(_cbor_grown_capacity(9, 10), 10);
   assert_size_equal(_cbor_grown_capacity(SIZE_MAX / 2 + 1, SIZE_MAX), SIZE_MAX);
   assert_size_equal(_cbor_grown_capacity(SIZE_MAX - 1, SIZE_MAX), SIZE_MAX);
+
+  // Cannot grow past the limit
+  assert_size_equal(_cbor_grown_capacity(10, 10), 0);
+  assert_size_equal(_cbor_grown_capacity(11, 10), 0);
+  assert_size_equal(_cbor_grown_capacity(SIZE_MAX, SIZE_MAX), 0);
+
+  // Always grows, including when a decimal factor rounds down
+  for (size_t capacity = 0; capacity < 1000; capacity++) {
+    size_t grown = _cbor_grown_capacity(capacity, 1000);
+    assert_true(grown > capacity);
+    assert_true(grown <= 1000);
+  }
 }
 
 int main(void) {

@@ -293,6 +293,21 @@ static void test_break_in_def_map_decode(void** _state _CBOR_UNUSED) {
   assert_size_equal(res.error.position, 7);
 }
 
+static void test_indefinite_growth(void** _state _CBOR_UNUSED) {
+  cbor_item_t* map = cbor_new_indefinite_map();
+  for (uint8_t i = 0; i < 100; i++) {
+    assert_true(cbor_map_add(
+        map, (struct cbor_pair){.key = cbor_move(cbor_build_uint8(i)),
+                                .value = cbor_move(cbor_build_bool(true))}));
+    assert_true(cbor_map_allocated(map) >= cbor_map_size(map));
+  }
+  assert_size_equal(cbor_map_size(map), 100);
+  for (uint8_t i = 0; i < 100; i++) {
+    assert_uint8(cbor_map_handle(map)[i].key, i);
+  }
+  cbor_decref(&map);
+}
+
 int main(void) {
   const struct CMUnitTest tests[] = {
       cmocka_unit_test(test_empty_map),
@@ -309,6 +324,7 @@ int main(void) {
       cmocka_unit_test(test_map_add),
       cmocka_unit_test(test_indef_map_decode),
       cmocka_unit_test(test_break_in_def_map_decode),
+      cmocka_unit_test(test_indefinite_growth),
   };
   return cmocka_run_group_tests(tests, NULL, NULL);
 }

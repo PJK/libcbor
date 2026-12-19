@@ -22,6 +22,12 @@ option(CBOR_PRETTY_PRINTER "Include a pretty-printing routine" ON)
 set(CBOR_BUFFER_GROWTH
   "2"
   CACHE STRING "Factor for buffer growth & shrinking")
+if(NOT (CBOR_BUFFER_GROWTH MATCHES "^[0-9]+(\\.[0-9]+)?$"
+        AND CBOR_BUFFER_GROWTH GREATER 1))
+  message(FATAL_ERROR
+    "CBOR_BUFFER_GROWTH must be a decimal number greater than 1, "
+    "got '${CBOR_BUFFER_GROWTH}'")
+endif()
 set(CBOR_MAX_STACK_SIZE
   "2048"
   CACHE STRING "maximum size for decoding context stack")

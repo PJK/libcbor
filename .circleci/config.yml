@@ -175,6 +175,15 @@ jobs:
       # https://github.com/google/sanitizers/issues/1716
       - run: sudo sysctl -w kernel.randomize_va_space=0
       - test
+      # A decimal growth factor exercises growth steps that round down
+      - run: >
+          cmake -S . -B build-decimal-growth \
+            -DWITH_TESTS=ON \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DSANITIZE=ON \
+            -DCBOR_BUFFER_GROWTH=1.5 &&
+          cmake --build build-decimal-growth --parallel 16 &&
+          cd build-decimal-growth && ctest --output-on-failure
 
   build-and-test-32b:
     machine:
