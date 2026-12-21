@@ -44,13 +44,13 @@ static void test_simple_values(void** _state _CBOR_UNUSED) {
   assert_size_equal(2, cbor_encode_ctrl(255, buffer, 512));
   assert_memory_equal(buffer, ((unsigned char[]){0xF8, 0xFF}), 2);
 
-  // 24..31 are reserved by RFC 8949 and have no well-formed encoding. The
-  // encoder does not reject them; this pins the current (ill-formed) output
-  // so that any change is deliberate.
-  assert_size_equal(2, cbor_encode_ctrl(24, buffer, 512));
-  assert_memory_equal(buffer, ((unsigned char[]){0xF8, 0x18}), 2);
-  assert_size_equal(2, cbor_encode_ctrl(31, buffer, 512));
-  assert_memory_equal(buffer, ((unsigned char[]){0xF8, 0x1F}), 2);
+  // 24..31 are reserved by RFC 8949 Section 3.3 and have no well-formed
+  // encoding
+  memset(buffer, 0xAB, 2);
+  for (uint8_t value = 24; value <= 31; value++) {
+    assert_size_equal(0, cbor_encode_ctrl(value, buffer, 512));
+  }
+  assert_memory_equal(buffer, ((unsigned char[]){0xAB, 0xAB}), 2);
 
   // Insufficient buffer
   assert_size_equal(0, cbor_encode_ctrl(0, buffer, 0));

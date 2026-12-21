@@ -5,6 +5,10 @@ Template:
 Next
 ---------------------
 
+- BREAKING: [`cbor_encode_ctrl` no longer emits the reserved simple values 24 to 31](https://github.com/PJK/libcbor/pull/505) (by [sage-mode-hunter](https://github.com/sage-mode-hunter))
+  - RFC 8949 Section 3.3 states that an encoder must not issue `0xF8` followed by a byte below `0x20`, and libcbor's own decoders reject such input ([#445](https://github.com/PJK/libcbor/pull/445)). `cbor_encode_ctrl` emitted it anyway, so an application that built a ctrl item from an unvalidated simple value produced output that no conformant decoder accepts
+  - `cbor_encode_ctrl` now returns 0 without writing for these values, and `cbor_serialized_size`, `cbor_serialize`, `cbor_serialize_float_ctrl`, and `cbor_serialize_alloc` fail for items carrying them, as they already do for tags with no item. Simple values 0 to 23 and 32 to 255 are unaffected
+
 0.15.2 (2026-12-19)
 ---------------------
 

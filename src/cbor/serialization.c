@@ -150,8 +150,13 @@ size_t cbor_serialized_size(const cbor_item_t* item) {
       CBOR_ASSERT(cbor_float_get_width(item) >= CBOR_FLOAT_0 &&
                   cbor_float_get_width(item) <= CBOR_FLOAT_64);
       switch (cbor_float_get_width(item)) {
-        case CBOR_FLOAT_0:
-          return _cbor_encoded_header_size(cbor_ctrl_value(item));
+        case CBOR_FLOAT_0: {
+          uint8_t value = cbor_ctrl_value(item);
+          // Reserved simple values have no well-formed encoding; see
+          // cbor_encode_ctrl
+          if (value >= 24 && value <= 31) return 0;
+          return _cbor_encoded_header_size(value);
+        }
         case CBOR_FLOAT_16:
           return 3;
         case CBOR_FLOAT_32:
