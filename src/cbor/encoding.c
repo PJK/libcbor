@@ -231,5 +231,10 @@ size_t cbor_encode_break(unsigned char* buffer, size_t buffer_size) {
 
 size_t cbor_encode_ctrl(uint8_t value, unsigned char* buffer,
                         size_t buffer_size) {
+  // RFC 8949, Section 3.3: "An encoder MUST NOT issue two-byte sequences that
+  // start with 0xf8 (major type 7, additional information 24) and continue
+  // with a byte less than 0x20". Simple values 24 to 31 are reserved and have
+  // no well-formed encoding.
+  if (value >= 24 && value <= 31) return 0;
   return _cbor_encode_uint8(value, buffer, buffer_size, 0xE0);
 }

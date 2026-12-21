@@ -14,8 +14,8 @@ and ``undefined`` (23) are assigned. *libcbor* represents all of them as ctrl it
 
 The unassigned values 0 to 19 and 32 to 255 are well-formed and are decoded and
 encoded as-is. Values 24 to 31 are reserved and cannot be represented in well-formed
-CBOR; the decoders reject them, and :func:`cbor_build_ctrl` will produce an encoding
-that other decoders will reject as well.
+CBOR; the decoders reject them, and so do the encoders: :func:`cbor_encode_ctrl`
+returns 0 and serializing a ctrl item carrying such a value fails.
 
 Just like integers, they have different possible width (resulting in different value ranges and precisions).
 

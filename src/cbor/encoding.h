@@ -149,6 +149,13 @@ _CBOR_NODISCARD CBOR_EXPORT size_t cbor_encode_double(double, unsigned char*,
 
 _CBOR_NODISCARD CBOR_EXPORT size_t cbor_encode_break(unsigned char*, size_t);
 
+/** Encodes a simple value
+ *
+ * Simple values 24 to 31 are reserved by [RFC 8949 Section
+ * 3.3](https://www.rfc-editor.org/rfc/rfc8949#section-3.3) and have no
+ * well-formed encoding. Nothing is written for them and the result is 0 even
+ * when the buffer is large enough.
+ */
 _CBOR_NODISCARD CBOR_EXPORT size_t cbor_encode_ctrl(uint8_t, unsigned char*,
                                                     size_t);
 
