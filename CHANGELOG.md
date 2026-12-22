@@ -5,6 +5,9 @@ Template:
 Next
 ---------------------
 
+- Make `cbor_copy`, `cbor_copy_definite`, `cbor_serialize*`, `cbor_serialized_size`, `cbor_structurally_equal`, and `cbor_describe` iterative so deep trees run in constant native stack space (reported by [ApexBound-tech](https://github.com/ApexBound-tech) in [#506](https://github.com/PJK/libcbor/issues/506))
+  - Uses a small on-stack buffer (zero heap allocations for shallow trees) that spills to the heap for deeply nested trees, with chunked-recursive fallback on allocation failure for the read-only walkers
+
 0.15.2 (2026-12-19)
 ---------------------
 

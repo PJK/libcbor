@@ -54,4 +54,18 @@ void* _cbor_alloc_multiple(size_t item_size, size_t item_count);
 void* _cbor_realloc_multiple(void* pointer, size_t item_size,
                              size_t item_count);
 
+/** Grow an inline-backed stack buffer to the heap, or reallocate an existing
+ * heap buffer.
+ *
+ * When \p data == \p inline_buf, allocates a new heap buffer of grown capacity
+ * and copies \p count elements of size \p elem_size from \p inline_buf.
+ * Otherwise reallocates \p data in place. Updates \p *capacity on success.
+ *
+ * @return Pointer to the grown buffer, or `NULL` on overflow or allocation
+ * failure (leaving \p data and \p *capacity unchanged).
+ */
+_CBOR_NODISCARD CBOR_NO_EXPORT _CBOR_COLD void* _cbor_grow_inline_stack(
+    void* data, const void* inline_buf, size_t elem_size, size_t count,
+    size_t* capacity);
+
 #endif  // LIBCBOR_MEMORY_UTILS_H

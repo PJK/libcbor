@@ -8,6 +8,7 @@
 #include "bytestrings.h"
 #include "data.h"
 #include "floats_ctrls.h"
+#include "internal/memory_utils.h"
 #include "ints.h"
 #include "maps.h"
 #include "strings.h"
@@ -247,12 +248,31 @@ cbor_item_t* cbor_move(cbor_item_t* item) {
   return item;
 }
 
-bool cbor_structurally_equal(const cbor_item_t* item1,
-                             const cbor_item_t* item2) {
-  CBOR_ASSERT(item1 != NULL);
-  CBOR_ASSERT(item2 != NULL);
-  if (item1->type != item2->type) return false;
+static bool _cbor_definite_bytestring_equal(const cbor_item_t* item1,
+                                            const cbor_item_t* item2) {
+  CBOR_ASSERT(cbor_isa_bytestring(item1) && cbor_bytestring_is_definite(item1));
+  CBOR_ASSERT(cbor_isa_bytestring(item2) && cbor_bytestring_is_definite(item2));
+  size_t len = cbor_bytestring_length(item1);
+  if (len != cbor_bytestring_length(item2)) return false;
+  // Empty bytestrings may have a NULL handle
+  if (len == 0) return true;
+  return memcmp(item1->data, item2->data, len) == 0;
+}
 
+static bool _cbor_definite_string_equal(const cbor_item_t* item1,
+                                        const cbor_item_t* item2) {
+  CBOR_ASSERT(cbor_isa_string(item1) && cbor_string_is_definite(item1));
+  CBOR_ASSERT(cbor_isa_string(item2) && cbor_string_is_definite(item2));
+  size_t len = cbor_string_length(item1);
+  if (len != cbor_string_length(item2)) return false;
+  // Empty strings may have a NULL handle
+  if (len == 0) return true;
+  return memcmp(item1->data, item2->data, len) == 0;
+}
+
+static bool _cbor_leaf_structurally_equal(const cbor_item_t* item1,
+                                          const cbor_item_t* item2) {
+  CBOR_ASSERT(item1->type == item2->type);
   switch (item1->type) {
     case CBOR_TYPE_UINT:
     case CBOR_TYPE_NEGINT: {
@@ -271,24 +291,17 @@ bool cbor_structurally_equal(const cbor_item_t* item1,
         return false;
       }
       if (cbor_bytestring_is_definite(item1)) {
-        if (cbor_bytestring_length(item1) != cbor_bytestring_length(item2)) {
-          return false;
-        }
-        // Empty bytestrings may have a NULL handle
-        if (cbor_bytestring_length(item1) == 0) return true;
-        return memcmp(item1->data, item2->data,
-                      cbor_bytestring_length(item1)) == 0;
-      } else {
-        /* Indefinite: chunk count and each chunk must match structurally */
-        size_t count = cbor_bytestring_chunk_count(item1);
-        if (count != cbor_bytestring_chunk_count(item2)) return false;
-        cbor_item_t** c1 = cbor_bytestring_chunks_handle(item1);
-        cbor_item_t** c2 = cbor_bytestring_chunks_handle(item2);
-        for (size_t i = 0; i < count; i++) {
-          if (!cbor_structurally_equal(c1[i], c2[i])) return false;
-        }
-        return true;
+        return _cbor_definite_bytestring_equal(item1, item2);
       }
+      /* Indefinite: chunk count and each chunk must match structurally */
+      size_t count = cbor_bytestring_chunk_count(item1);
+      if (count != cbor_bytestring_chunk_count(item2)) return false;
+      cbor_item_t** c1 = cbor_bytestring_chunks_handle(item1);
+      cbor_item_t** c2 = cbor_bytestring_chunks_handle(item2);
+      for (size_t i = 0; i < count; i++) {
+        if (!_cbor_definite_bytestring_equal(c1[i], c2[i])) return false;
+      }
+      return true;
     }
 
     case CBOR_TYPE_STRING: {
@@ -297,71 +310,17 @@ bool cbor_structurally_equal(const cbor_item_t* item1,
         return false;
       }
       if (cbor_string_is_definite(item1)) {
-        if (cbor_string_length(item1) != cbor_string_length(item2)) {
-          return false;
-        }
-        // Empty strings may have a NULL handle
-        if (cbor_string_length(item1) == 0) return true;
-        return memcmp(item1->data, item2->data, cbor_string_length(item1)) == 0;
-      } else {
-        /* Indefinite: chunk boundaries are part of the structure */
-        size_t count = cbor_string_chunk_count(item1);
-        if (count != cbor_string_chunk_count(item2)) return false;
-        cbor_item_t** c1 = cbor_string_chunks_handle(item1);
-        cbor_item_t** c2 = cbor_string_chunks_handle(item2);
-        for (size_t i = 0; i < count; i++) {
-          if (!cbor_structurally_equal(c1[i], c2[i])) return false;
-        }
-        return true;
+        return _cbor_definite_string_equal(item1, item2);
       }
-    }
-
-    case CBOR_TYPE_ARRAY: {
-      /* Definite vs. indefinite encoding is structurally distinct */
-      if (cbor_array_is_definite(item1) != cbor_array_is_definite(item2)) {
-        return false;
-      }
-      size_t size = cbor_array_size(item1);
-      if (size != cbor_array_size(item2)) return false;
-      cbor_item_t** h1 = cbor_array_handle(item1);
-      cbor_item_t** h2 = cbor_array_handle(item2);
-      for (size_t i = 0; i < size; i++) {
-        if (!cbor_structurally_equal(h1[i], h2[i])) return false;
+      /* Indefinite: chunk boundaries are part of the structure */
+      size_t count = cbor_string_chunk_count(item1);
+      if (count != cbor_string_chunk_count(item2)) return false;
+      cbor_item_t** c1 = cbor_string_chunks_handle(item1);
+      cbor_item_t** c2 = cbor_string_chunks_handle(item2);
+      for (size_t i = 0; i < count; i++) {
+        if (!_cbor_definite_string_equal(c1[i], c2[i])) return false;
       }
       return true;
-    }
-
-    case CBOR_TYPE_MAP: {
-      /* Definite vs. indefinite encoding is structurally distinct */
-      if (cbor_map_is_definite(item1) != cbor_map_is_definite(item2)) {
-        return false;
-      }
-      size_t size = cbor_map_size(item1);
-      if (size != cbor_map_size(item2)) return false;
-      /*
-       * Structural equality for maps is positional: pair at index i in item1
-       * must match pair at index i in item2 (both key and value). This reflects
-       * the encoded byte order. Use cbor_map_handle to avoid refcount churn.
-       */
-      struct cbor_pair* p1 = cbor_map_handle(item1);
-      struct cbor_pair* p2 = cbor_map_handle(item2);
-      for (size_t i = 0; i < size; i++) {
-        if (!cbor_structurally_equal(p1[i].key, p2[i].key) ||
-            !cbor_structurally_equal(p1[i].value, p2[i].value)) {
-          return false;
-        }
-      }
-      return true;
-    }
-
-    case CBOR_TYPE_TAG: {
-      if (cbor_tag_value(item1) != cbor_tag_value(item2)) return false;
-      /* Access the tagged item directly to avoid refcount churn */
-      cbor_item_t* t1 = item1->metadata.tag_metadata.tagged_item;
-      cbor_item_t* t2 = item2->metadata.tag_metadata.tagged_item;
-      if (t1 == NULL && t2 == NULL) return true;
-      if (t1 == NULL || t2 == NULL) return false;
-      return cbor_structurally_equal(t1, t2);
     }
 
     case CBOR_TYPE_FLOAT_CTRL: {
@@ -384,7 +343,148 @@ bool cbor_structurally_equal(const cbor_item_t* item1,
         return memcmp(item1->data, item2->data, sz) == 0;
       }
     }
+
+    default:  // LCOV_EXCL_START
+      _CBOR_UNREACHABLE;
+      return false;  // LCOV_EXCL_STOP
   }
-  /* Unreachable: all enum values are handled above */
-  return false; /* LCOV_EXCL_LINE */
+}
+
+static inline const cbor_item_t* _cbor_eq_container_child(
+    const cbor_item_t* container, bool is_map, size_t idx) {
+  if (is_map) {
+    const struct cbor_pair* pairs = (const struct cbor_pair*)container->data;
+    return (idx & 1) == 0 ? pairs[idx >> 1].key : pairs[idx >> 1].value;
+  }
+  return ((cbor_item_t* const*)container->data)[idx];
+}
+
+struct _cbor_eq_frame {
+  const cbor_item_t* a;
+  const cbor_item_t* b;
+  size_t idx;
+};
+
+#define _CBOR_EQ_INLINE_STACK 64
+
+bool cbor_structurally_equal(const cbor_item_t* item1,
+                             const cbor_item_t* item2) {
+  CBOR_ASSERT(item1 != NULL);
+  CBOR_ASSERT(item2 != NULL);
+  if (item1 == item2) return true;
+  if (item1->type != item2->type) return false;
+
+  if (item1->type != CBOR_TYPE_ARRAY && item1->type != CBOR_TYPE_MAP &&
+      item1->type != CBOR_TYPE_TAG) {
+    return _cbor_leaf_structurally_equal(item1, item2);
+  }
+
+  struct _cbor_eq_frame inline_frames[_CBOR_EQ_INLINE_STACK];
+  struct _cbor_eq_frame* frames = inline_frames;
+  size_t capacity = _CBOR_EQ_INLINE_STACK;
+  size_t depth = 0;
+  bool equal = true;
+  const cbor_item_t* a = item1;
+  const cbor_item_t* b = item2;
+
+  for (;;) {
+    CBOR_ASSERT(a != NULL);
+    CBOR_ASSERT(b != NULL);
+
+    while (a != b && a->type == CBOR_TYPE_TAG && b->type == CBOR_TYPE_TAG) {
+      if (cbor_tag_value(a) != cbor_tag_value(b)) {
+        equal = false;
+        goto done;
+      }
+      /* Access the tagged item directly to avoid refcount churn */
+      a = a->metadata.tag_metadata.tagged_item;
+      b = b->metadata.tag_metadata.tagged_item;
+      if (a == NULL || b == NULL) {
+        if (a != b) {
+          equal = false;
+          goto done;
+        }
+        goto pop_next;
+      }
+    }
+
+    if (a != b) {
+      if (a->type != b->type) {
+        equal = false;
+        goto done;
+      }
+
+      if (a->type == CBOR_TYPE_ARRAY || a->type == CBOR_TYPE_MAP) {
+        bool is_map = (a->type == CBOR_TYPE_MAP);
+        bool def_match =
+            is_map ? (cbor_map_is_definite(a) == cbor_map_is_definite(b))
+                   : (cbor_array_is_definite(a) == cbor_array_is_definite(b));
+        if (!def_match) {
+          equal = false;
+          goto done;
+        }
+        size_t size = is_map ? cbor_map_size(a) : cbor_array_size(a);
+        size_t size_b = is_map ? cbor_map_size(b) : cbor_array_size(b);
+        if (size != size_b) {
+          equal = false;
+          goto done;
+        }
+        size_t child_count = is_map ? size * 2 : size;
+        if (child_count > 0) {
+          if (child_count == 1) {
+            a = _cbor_eq_container_child(a, is_map, 0);
+            b = _cbor_eq_container_child(b, is_map, 0);
+            continue;
+          }
+          if (depth == capacity) {
+            struct _cbor_eq_frame* grown = _cbor_grow_inline_stack(
+                frames, inline_frames, sizeof(struct _cbor_eq_frame), depth,
+                &capacity);
+            if (grown == NULL) {
+              for (size_t i = 0; i < child_count; i++) {
+                if (!cbor_structurally_equal(
+                        _cbor_eq_container_child(a, is_map, i),
+                        _cbor_eq_container_child(b, is_map, i))) {
+                  equal = false;
+                  goto done;
+                }
+              }
+              goto pop_next;
+            }
+            frames = grown;
+          }
+          frames[depth++] = (struct _cbor_eq_frame){.a = a, .b = b, .idx = 1};
+          a = _cbor_eq_container_child(a, is_map, 0);
+          b = _cbor_eq_container_child(b, is_map, 0);
+          continue;
+        }
+      } else {
+        if (!_cbor_leaf_structurally_equal(a, b)) {
+          equal = false;
+          goto done;
+        }
+      }
+    }
+
+  pop_next:
+    if (depth == 0) {
+      break;
+    }
+    struct _cbor_eq_frame* top = &frames[depth - 1];
+    bool is_map = (top->a->type == CBOR_TYPE_MAP);
+    size_t child_count =
+        is_map ? cbor_map_size(top->a) * 2 : cbor_array_size(top->a);
+    size_t idx = top->idx++;
+    a = _cbor_eq_container_child(top->a, is_map, idx);
+    b = _cbor_eq_container_child(top->b, is_map, idx);
+    if (idx + 1 == child_count) {
+      depth--;
+    }
+  }
+
+done:
+  if (frames != inline_frames) {
+    _cbor_free(frames);
+  }
+  return equal;
 }

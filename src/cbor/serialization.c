@@ -15,32 +15,6 @@
 #include "encoding.h"
 #include "internal/memory_utils.h"
 
-size_t cbor_serialize(const cbor_item_t* item, unsigned char* buffer,
-                      size_t buffer_size) {
-  CBOR_ASSERT_VALID_TYPE(cbor_typeof(item));
-  switch (cbor_typeof(item)) {
-    case CBOR_TYPE_UINT:
-      return cbor_serialize_uint(item, buffer, buffer_size);
-    case CBOR_TYPE_NEGINT:
-      return cbor_serialize_negint(item, buffer, buffer_size);
-    case CBOR_TYPE_BYTESTRING:
-      return cbor_serialize_bytestring(item, buffer, buffer_size);
-    case CBOR_TYPE_STRING:
-      return cbor_serialize_string(item, buffer, buffer_size);
-    case CBOR_TYPE_ARRAY:
-      return cbor_serialize_array(item, buffer, buffer_size);
-    case CBOR_TYPE_MAP:
-      return cbor_serialize_map(item, buffer, buffer_size);
-    case CBOR_TYPE_TAG:
-      return cbor_serialize_tag(item, buffer, buffer_size);
-    case CBOR_TYPE_FLOAT_CTRL:
-      return cbor_serialize_float_ctrl(item, buffer, buffer_size);
-    default:  // LCOV_EXCL_START
-      _CBOR_UNREACHABLE;
-      return 0;  // LCOV_EXCL_STOP
-  }
-}
-
 /** Largest integer that can be encoded as embedded in the item leading byte. */
 const uint64_t kMaxEmbeddedInt = 23;
 
@@ -60,108 +34,577 @@ size_t _cbor_encoded_header_size(uint64_t size) {
   }
 }
 
-size_t cbor_serialized_size(const cbor_item_t* item) {
-  CBOR_ASSERT_VALID_TYPE(cbor_typeof(item));
-  switch (cbor_typeof(item)) {
+static inline bool _cbor_add_serialized_size(size_t* total, size_t delta) {
+  if (delta == 0 || !_cbor_safe_to_add(*total, delta)) {
+    *total = 0;
+    return false;
+  }
+  *total += delta;
+  return true;
+}
+
+static inline const cbor_item_t* _cbor_ser_container_child(
+    const cbor_item_t* container, bool is_map, size_t idx) {
+  if (is_map) {
+    const struct cbor_pair* pairs = (const struct cbor_pair*)container->data;
+    return (idx & 1) == 0 ? pairs[idx >> 1].key : pairs[idx >> 1].value;
+  }
+  return ((cbor_item_t* const*)container->data)[idx];
+}
+
+static bool _cbor_leaf_serialized_size(const cbor_item_t* item, size_t* total) {
+  switch (item->type) {
     case CBOR_TYPE_UINT:
     case CBOR_TYPE_NEGINT:
       CBOR_ASSERT(cbor_int_get_width(item) >= CBOR_INT_8 &&
                   cbor_int_get_width(item) <= CBOR_INT_64);
-      switch (cbor_int_get_width(item)) {
+      switch (item->metadata.int_metadata.width) {
         case CBOR_INT_8:
-          if (cbor_get_uint8(item) <= kMaxEmbeddedInt) return 1;
-          return 2;
+          return _cbor_add_serialized_size(
+              total, cbor_get_uint8(item) <= kMaxEmbeddedInt ? 1 : 2);
         case CBOR_INT_16:
-          return 3;
+          return _cbor_add_serialized_size(total, 3);
         case CBOR_INT_32:
-          return 5;
+          return _cbor_add_serialized_size(total, 5);
         case CBOR_INT_64:
-          return 9;
+          return _cbor_add_serialized_size(total, 9);
         default:  // LCOV_EXCL_START
           _CBOR_UNREACHABLE;
-          return 0;  // LCOV_EXCL_STOP
+          *total = 0;
+          return false;  // LCOV_EXCL_STOP
       }
-    // Note: We do not _cbor_safe_signaling_add zero-length definite strings,
-    // they would cause zeroes to propagate. All other items are at least one
-    // byte.
     case CBOR_TYPE_BYTESTRING: {
-      if (cbor_bytestring_is_definite(item)) {
-        size_t header_size =
-            _cbor_encoded_header_size(cbor_bytestring_length(item));
-        if (cbor_bytestring_length(item) == 0) return header_size;
-        return _cbor_safe_signaling_add(header_size,
-                                        cbor_bytestring_length(item));
+      if (item->metadata.bytestring_metadata.type == _CBOR_METADATA_DEFINITE) {
+        size_t len = item->metadata.bytestring_metadata.length;
+        if (!_cbor_add_serialized_size(total, _cbor_encoded_header_size(len))) {
+          return false;
+        }
+        return len == 0 || _cbor_add_serialized_size(total, len);
       }
-      size_t indef_bytestring_size = 2;  // Leading byte + break
-      cbor_item_t** chunks = cbor_bytestring_chunks_handle(item);
-      for (size_t i = 0; i < cbor_bytestring_chunk_count(item); i++) {
-        indef_bytestring_size = _cbor_safe_signaling_add(
-            indef_bytestring_size, cbor_serialized_size(chunks[i]));
+      if (!_cbor_add_serialized_size(total, 2)) {
+        return false;
       }
-      return indef_bytestring_size;
+      const struct cbor_indefinite_string_data* data =
+          (const struct cbor_indefinite_string_data*)item->data;
+      for (size_t i = 0; i < data->chunk_count; i++) {
+        CBOR_ASSERT(cbor_bytestring_is_definite(data->chunks[i]));
+        size_t len = data->chunks[i]->metadata.bytestring_metadata.length;
+        if (!_cbor_add_serialized_size(total, _cbor_encoded_header_size(len))) {
+          return false;
+        }
+        if (len > 0 && !_cbor_add_serialized_size(total, len)) {
+          return false;
+        }
+      }
+      return true;
     }
     case CBOR_TYPE_STRING: {
-      if (cbor_string_is_definite(item)) {
-        size_t header_size =
-            _cbor_encoded_header_size(cbor_string_length(item));
-        if (cbor_string_length(item) == 0) return header_size;
-        return _cbor_safe_signaling_add(header_size, cbor_string_length(item));
+      if (item->metadata.string_metadata.type == _CBOR_METADATA_DEFINITE) {
+        size_t len = item->metadata.string_metadata.length;
+        if (!_cbor_add_serialized_size(total, _cbor_encoded_header_size(len))) {
+          return false;
+        }
+        return len == 0 || _cbor_add_serialized_size(total, len);
       }
-      size_t indef_string_size = 2;  // Leading byte + break
-      cbor_item_t** chunks = cbor_string_chunks_handle(item);
-      for (size_t i = 0; i < cbor_string_chunk_count(item); i++) {
-        indef_string_size = _cbor_safe_signaling_add(
-            indef_string_size, cbor_serialized_size(chunks[i]));
+      if (!_cbor_add_serialized_size(total, 2)) {
+        return false;
       }
-      return indef_string_size;
-    }
-    case CBOR_TYPE_ARRAY: {
-      size_t array_size = cbor_array_is_definite(item)
-                              ? _cbor_encoded_header_size(cbor_array_size(item))
-                              : 2;  // Leading byte + break
-      cbor_item_t** items = cbor_array_handle(item);
-      for (size_t i = 0; i < cbor_array_size(item); i++) {
-        array_size = _cbor_safe_signaling_add(array_size,
-                                              cbor_serialized_size(items[i]));
+      const struct cbor_indefinite_string_data* data =
+          (const struct cbor_indefinite_string_data*)item->data;
+      for (size_t i = 0; i < data->chunk_count; i++) {
+        CBOR_ASSERT(cbor_string_is_definite(data->chunks[i]));
+        size_t len = data->chunks[i]->metadata.string_metadata.length;
+        if (!_cbor_add_serialized_size(total, _cbor_encoded_header_size(len))) {
+          return false;
+        }
+        if (len > 0 && !_cbor_add_serialized_size(total, len)) {
+          return false;
+        }
       }
-      return array_size;
-    }
-    case CBOR_TYPE_MAP: {
-      size_t map_size = cbor_map_is_definite(item)
-                            ? _cbor_encoded_header_size(cbor_map_size(item))
-                            : 2;  // Leading byte + break
-      struct cbor_pair* items = cbor_map_handle(item);
-      for (size_t i = 0; i < cbor_map_size(item); i++) {
-        map_size = _cbor_safe_signaling_add(
-            map_size,
-            _cbor_safe_signaling_add(cbor_serialized_size(items[i].key),
-                                     cbor_serialized_size(items[i].value)));
-      }
-      return map_size;
-    }
-    case CBOR_TYPE_TAG: {
-      cbor_item_t* tagged = cbor_tag_item(item);
-      if (tagged == NULL) return 0;
-      return _cbor_safe_signaling_add(
-          _cbor_encoded_header_size(cbor_tag_value(item)),
-          cbor_serialized_size(cbor_move(tagged)));
+      return true;
     }
     case CBOR_TYPE_FLOAT_CTRL:
       CBOR_ASSERT(cbor_float_get_width(item) >= CBOR_FLOAT_0 &&
                   cbor_float_get_width(item) <= CBOR_FLOAT_64);
-      switch (cbor_float_get_width(item)) {
+      switch (item->metadata.float_ctrl_metadata.width) {
         case CBOR_FLOAT_0:
-          return _cbor_encoded_header_size(cbor_ctrl_value(item));
+          return _cbor_add_serialized_size(
+              total, _cbor_encoded_header_size(
+                         item->metadata.float_ctrl_metadata.ctrl));
         case CBOR_FLOAT_16:
-          return 3;
+          return _cbor_add_serialized_size(total, 3);
         case CBOR_FLOAT_32:
-          return 5;
+          return _cbor_add_serialized_size(total, 5);
         case CBOR_FLOAT_64:
-          return 9;
+          return _cbor_add_serialized_size(total, 9);
         default:  // LCOV_EXCL_START
           _CBOR_UNREACHABLE;
-          return 0;  // LCOV_EXCL_STOP
+          *total = 0;
+          return false;  // LCOV_EXCL_STOP
       }
+    default:  // LCOV_EXCL_START
+      _CBOR_UNREACHABLE;
+      *total = 0;
+      return false;  // LCOV_EXCL_STOP
+  }
+}
+
+struct _cbor_size_frame {
+  const cbor_item_t* item;
+  size_t idx;
+};
+
+#define _CBOR_SER_INLINE_STACK 64
+
+size_t cbor_serialized_size(const cbor_item_t* item) {
+  CBOR_ASSERT(item != NULL);
+  CBOR_ASSERT_VALID_TYPE(item->type);
+
+  if (item->type != CBOR_TYPE_ARRAY && item->type != CBOR_TYPE_MAP &&
+      item->type != CBOR_TYPE_TAG) {
+    size_t total = 0;
+    (void)_cbor_leaf_serialized_size(item, &total);
+    return total;
+  }
+
+  struct _cbor_size_frame inline_frames[_CBOR_SER_INLINE_STACK];
+  struct _cbor_size_frame* frames = inline_frames;
+  size_t capacity = _CBOR_SER_INLINE_STACK;
+  size_t depth = 0;
+  size_t total = 0;
+  const cbor_item_t* cur = item;
+
+  for (;;) {
+    CBOR_ASSERT(cur != NULL);
+    CBOR_ASSERT_VALID_TYPE(cur->type);
+
+    while (cur->type == CBOR_TYPE_TAG) {
+      if (!_cbor_add_serialized_size(
+              &total,
+              _cbor_encoded_header_size(cur->metadata.tag_metadata.value))) {
+        goto done;
+      }
+      cur = cur->metadata.tag_metadata.tagged_item;
+      if (cur == NULL) {
+        total = 0;
+        goto done;
+      }
+      CBOR_ASSERT_VALID_TYPE(cur->type);
+    }
+
+    if (cur->type == CBOR_TYPE_ARRAY || cur->type == CBOR_TYPE_MAP) {
+      bool is_map = (cur->type == CBOR_TYPE_MAP);
+      size_t count = is_map ? cur->metadata.map_metadata.end_ptr
+                            : cur->metadata.array_metadata.end_ptr;
+      bool is_def =
+          is_map
+              ? (cur->metadata.map_metadata.type == _CBOR_METADATA_DEFINITE)
+              : (cur->metadata.array_metadata.type == _CBOR_METADATA_DEFINITE);
+      size_t header = is_def ? _cbor_encoded_header_size(count) : 2;
+      if (!_cbor_add_serialized_size(&total, header)) {
+        goto done;
+      }
+      size_t child_count = is_map ? count * 2 : count;
+      if (child_count > 0) {
+        if (child_count == 1) {
+          cur = _cbor_ser_container_child(cur, is_map, 0);
+          continue;
+        }
+        if (depth == capacity) {
+          struct _cbor_size_frame* grown = _cbor_grow_inline_stack(
+              frames, inline_frames, sizeof(struct _cbor_size_frame), depth,
+              &capacity);
+          if (grown == NULL) {
+            for (size_t i = 0; i < child_count; i++) {
+              size_t child_size = cbor_serialized_size(
+                  _cbor_ser_container_child(cur, is_map, i));
+              if (!_cbor_add_serialized_size(&total, child_size)) {
+                goto done;
+              }
+            }
+            goto pop_next;
+          }
+          frames = grown;
+        }
+        frames[depth++] = (struct _cbor_size_frame){.item = cur, .idx = 1};
+        cur = _cbor_ser_container_child(cur, is_map, 0);
+        continue;
+      }
+    } else {
+      if (!_cbor_leaf_serialized_size(cur, &total)) {
+        goto done;
+      }
+    }
+
+  pop_next:
+    if (depth == 0) {
+      break;
+    }
+    struct _cbor_size_frame* top = &frames[depth - 1];
+    bool is_map = (top->item->type == CBOR_TYPE_MAP);
+    size_t child_count = is_map ? top->item->metadata.map_metadata.end_ptr * 2
+                                : top->item->metadata.array_metadata.end_ptr;
+    size_t idx = top->idx++;
+    cur = _cbor_ser_container_child(top->item, is_map, idx);
+    if (idx + 1 == child_count) {
+      depth--;
+    }
+  }
+
+done:
+  if (frames != inline_frames) {
+    _cbor_free(frames);
+  }
+  return total;
+}
+
+static inline size_t _cbor_serialize_uint_inline(const cbor_item_t* item,
+                                                 unsigned char* buffer,
+                                                 size_t buffer_size) {
+  CBOR_ASSERT(cbor_isa_uint(item));
+  CBOR_ASSERT(cbor_int_get_width(item) >= CBOR_INT_8 &&
+              cbor_int_get_width(item) <= CBOR_INT_64);
+  // cppcheck-suppress missingReturn
+  switch (item->metadata.int_metadata.width) {
+    case CBOR_INT_8:
+      return cbor_encode_uint8(cbor_get_uint8(item), buffer, buffer_size);
+    case CBOR_INT_16:
+      return cbor_encode_uint16(cbor_get_uint16(item), buffer, buffer_size);
+    case CBOR_INT_32:
+      return cbor_encode_uint32(cbor_get_uint32(item), buffer, buffer_size);
+    case CBOR_INT_64:
+      return cbor_encode_uint64(cbor_get_uint64(item), buffer, buffer_size);
+    default:  // LCOV_EXCL_START
+      _CBOR_UNREACHABLE;
+      return 0;  // LCOV_EXCL_STOP
+  }
+}
+
+static inline size_t _cbor_serialize_negint_inline(const cbor_item_t* item,
+                                                   unsigned char* buffer,
+                                                   size_t buffer_size) {
+  CBOR_ASSERT(cbor_isa_negint(item));
+  CBOR_ASSERT(cbor_int_get_width(item) >= CBOR_INT_8 &&
+              cbor_int_get_width(item) <= CBOR_INT_64);
+  // cppcheck-suppress missingReturn
+  switch (item->metadata.int_metadata.width) {
+    case CBOR_INT_8:
+      return cbor_encode_negint8(cbor_get_uint8(item), buffer, buffer_size);
+    case CBOR_INT_16:
+      return cbor_encode_negint16(cbor_get_uint16(item), buffer, buffer_size);
+    case CBOR_INT_32:
+      return cbor_encode_negint32(cbor_get_uint32(item), buffer, buffer_size);
+    case CBOR_INT_64:
+      return cbor_encode_negint64(cbor_get_uint64(item), buffer, buffer_size);
+    default:  // LCOV_EXCL_START
+      _CBOR_UNREACHABLE;
+      return 0;  // LCOV_EXCL_STOP
+  }
+}
+
+static inline size_t _cbor_serialize_definite_bytestring(
+    const cbor_item_t* item, unsigned char* buffer, size_t buffer_size) {
+  CBOR_ASSERT(cbor_isa_bytestring(item));
+  CBOR_ASSERT(cbor_bytestring_is_definite(item));
+  size_t length = item->metadata.bytestring_metadata.length;
+  size_t written = cbor_encode_bytestring_start(length, buffer, buffer_size);
+  if (written > 0 && (buffer_size - written >= length)) {
+    // Empty bytestrings may have a NULL handle
+    if (length > 0) {
+      memcpy(buffer + written, item->data, length);
+    }
+    return written + length;
+  }
+  return 0;
+}
+
+static size_t _cbor_serialize_indef_bytestring(const cbor_item_t* item,
+                                               unsigned char* buffer,
+                                               size_t buffer_size) {
+  CBOR_ASSERT(cbor_bytestring_is_indefinite(item));
+  const struct cbor_indefinite_string_data* data =
+      (const struct cbor_indefinite_string_data*)item->data;
+  size_t written = cbor_encode_indef_bytestring_start(buffer, buffer_size);
+  if (written == 0) return 0;
+
+  for (size_t i = 0; i < data->chunk_count; i++) {
+    size_t chunk_written = _cbor_serialize_definite_bytestring(
+        data->chunks[i], buffer + written, buffer_size - written);
+    if (chunk_written == 0) return 0;
+    written += chunk_written;
+  }
+
+  size_t break_written =
+      cbor_encode_break(buffer + written, buffer_size - written);
+  if (break_written == 0) return 0;
+  return written + break_written;
+}
+
+static inline size_t _cbor_serialize_bytestring_inline(const cbor_item_t* item,
+                                                       unsigned char* buffer,
+                                                       size_t buffer_size) {
+  CBOR_ASSERT(cbor_isa_bytestring(item));
+  if (item->metadata.bytestring_metadata.type == _CBOR_METADATA_DEFINITE) {
+    return _cbor_serialize_definite_bytestring(item, buffer, buffer_size);
+  }
+  return _cbor_serialize_indef_bytestring(item, buffer, buffer_size);
+}
+
+static inline size_t _cbor_serialize_definite_string(const cbor_item_t* item,
+                                                     unsigned char* buffer,
+                                                     size_t buffer_size) {
+  CBOR_ASSERT(cbor_isa_string(item));
+  CBOR_ASSERT(cbor_string_is_definite(item));
+  size_t length = item->metadata.string_metadata.length;
+  size_t written = cbor_encode_string_start(length, buffer, buffer_size);
+  if (written && (buffer_size - written >= length)) {
+    // Empty strings may have a NULL handle
+    if (length > 0) {
+      memcpy(buffer + written, item->data, length);
+    }
+    return written + length;
+  }
+  return 0;
+}
+
+static size_t _cbor_serialize_indef_string(const cbor_item_t* item,
+                                           unsigned char* buffer,
+                                           size_t buffer_size) {
+  CBOR_ASSERT(cbor_string_is_indefinite(item));
+  const struct cbor_indefinite_string_data* data =
+      (const struct cbor_indefinite_string_data*)item->data;
+  size_t written = cbor_encode_indef_string_start(buffer, buffer_size);
+  if (written == 0) return 0;
+
+  for (size_t i = 0; i < data->chunk_count; i++) {
+    size_t chunk_written = _cbor_serialize_definite_string(
+        data->chunks[i], buffer + written, buffer_size - written);
+    if (chunk_written == 0) return 0;
+    written += chunk_written;
+  }
+
+  size_t break_written =
+      cbor_encode_break(buffer + written, buffer_size - written);
+  if (break_written == 0) return 0;
+  return written + break_written;
+}
+
+static inline size_t _cbor_serialize_string_inline(const cbor_item_t* item,
+                                                   unsigned char* buffer,
+                                                   size_t buffer_size) {
+  CBOR_ASSERT(cbor_isa_string(item));
+  if (item->metadata.string_metadata.type == _CBOR_METADATA_DEFINITE) {
+    return _cbor_serialize_definite_string(item, buffer, buffer_size);
+  }
+  return _cbor_serialize_indef_string(item, buffer, buffer_size);
+}
+
+static inline size_t _cbor_serialize_float_ctrl_inline(const cbor_item_t* item,
+                                                       unsigned char* buffer,
+                                                       size_t buffer_size) {
+  CBOR_ASSERT(cbor_isa_float_ctrl(item));
+  CBOR_ASSERT(cbor_float_get_width(item) >= CBOR_FLOAT_0 &&
+              cbor_float_get_width(item) <= CBOR_FLOAT_64);
+  // cppcheck-suppress missingReturn
+  switch (item->metadata.float_ctrl_metadata.width) {
+    case CBOR_FLOAT_0:
+      /* CTRL - special treatment */
+      return cbor_encode_ctrl(item->metadata.float_ctrl_metadata.ctrl, buffer,
+                              buffer_size);
+    case CBOR_FLOAT_16:
+      return cbor_encode_half(cbor_float_get_float2(item), buffer, buffer_size);
+    case CBOR_FLOAT_32:
+      return cbor_encode_single(cbor_float_get_float4(item), buffer,
+                                buffer_size);
+    case CBOR_FLOAT_64:
+      return cbor_encode_double(cbor_float_get_float8(item), buffer,
+                                buffer_size);
+    default:  // LCOV_EXCL_START
+      _CBOR_UNREACHABLE;
+      return 0;  // LCOV_EXCL_STOP
+  }
+}
+
+struct _cbor_ser_frame {
+  const cbor_item_t* item;
+  size_t idx;
+  size_t breaks;
+};
+
+static size_t _cbor_serialize_iter(const cbor_item_t* cur,
+                                   unsigned char* buffer, size_t buffer_size) {
+  struct _cbor_ser_frame inline_frames[_CBOR_SER_INLINE_STACK];
+  struct _cbor_ser_frame* frames = inline_frames;
+  size_t capacity = _CBOR_SER_INLINE_STACK;
+  size_t depth = 0;
+  size_t written = 0;
+  size_t pending_breaks = 0;
+
+  for (;;) {
+    CBOR_ASSERT(cur != NULL);
+    CBOR_ASSERT_VALID_TYPE(cur->type);
+
+    while (cur->type == CBOR_TYPE_TAG) {
+      size_t w = cbor_encode_tag(cur->metadata.tag_metadata.value,
+                                 buffer + written, buffer_size - written);
+      if (w == 0) goto fail;
+      written += w;
+      cur = cur->metadata.tag_metadata.tagged_item;
+      if (cur == NULL) goto fail;
+      CBOR_ASSERT_VALID_TYPE(cur->type);
+    }
+
+    if (cur->type == CBOR_TYPE_ARRAY || cur->type == CBOR_TYPE_MAP) {
+      bool is_map = (cur->type == CBOR_TYPE_MAP);
+      size_t count = is_map ? cur->metadata.map_metadata.end_ptr
+                            : cur->metadata.array_metadata.end_ptr;
+      bool is_def =
+          is_map
+              ? (cur->metadata.map_metadata.type == _CBOR_METADATA_DEFINITE)
+              : (cur->metadata.array_metadata.type == _CBOR_METADATA_DEFINITE);
+      size_t w;
+      if (is_map) {
+        w = is_def ? cbor_encode_map_start(count, buffer + written,
+                                           buffer_size - written)
+                   : cbor_encode_indef_map_start(buffer + written,
+                                                 buffer_size - written);
+      } else {
+        w = is_def ? cbor_encode_array_start(count, buffer + written,
+                                             buffer_size - written)
+                   : cbor_encode_indef_array_start(buffer + written,
+                                                   buffer_size - written);
+      }
+      if (w == 0) goto fail;
+      written += w;
+
+      size_t child_count = is_map ? count * 2 : count;
+      if (child_count > 0) {
+        if (child_count == 1) {
+          if (!is_def) {
+            pending_breaks++;
+          }
+          cur = _cbor_ser_container_child(cur, is_map, 0);
+          continue;
+        }
+        if (depth == capacity) {
+          struct _cbor_ser_frame* grown = _cbor_grow_inline_stack(
+              frames, inline_frames, sizeof(struct _cbor_ser_frame), depth,
+              &capacity);
+          if (grown == NULL) {
+            for (size_t i = 0; i < child_count; i++) {
+              size_t child_w = _cbor_serialize_iter(
+                  _cbor_ser_container_child(cur, is_map, i), buffer + written,
+                  buffer_size - written);
+              if (child_w == 0) goto fail;
+              written += child_w;
+            }
+            if (!is_def) {
+              pending_breaks++;
+            }
+            goto finish_node;
+          }
+          frames = grown;
+        }
+        frames[depth++] = (struct _cbor_ser_frame){
+            .item = cur, .idx = 1, .breaks = pending_breaks};
+        pending_breaks = 0;
+        cur = _cbor_ser_container_child(cur, is_map, 0);
+        continue;
+      }
+      if (!is_def) {
+        pending_breaks++;
+      }
+    } else {
+      size_t w;
+      switch (cur->type) {
+        case CBOR_TYPE_UINT:
+          w = _cbor_serialize_uint_inline(cur, buffer + written,
+                                          buffer_size - written);
+          break;
+        case CBOR_TYPE_NEGINT:
+          w = _cbor_serialize_negint_inline(cur, buffer + written,
+                                            buffer_size - written);
+          break;
+        case CBOR_TYPE_BYTESTRING:
+          w = _cbor_serialize_bytestring_inline(cur, buffer + written,
+                                                buffer_size - written);
+          break;
+        case CBOR_TYPE_STRING:
+          w = _cbor_serialize_string_inline(cur, buffer + written,
+                                            buffer_size - written);
+          break;
+        case CBOR_TYPE_FLOAT_CTRL:
+          w = _cbor_serialize_float_ctrl_inline(cur, buffer + written,
+                                                buffer_size - written);
+          break;
+        default:  // LCOV_EXCL_START
+          _CBOR_UNREACHABLE;
+          w = 0;
+          break;  // LCOV_EXCL_STOP
+      }
+      if (w == 0) goto fail;
+      written += w;
+    }
+
+  finish_node:
+    while (pending_breaks > 0) {
+      size_t break_w =
+          cbor_encode_break(buffer + written, buffer_size - written);
+      if (break_w == 0) goto fail;
+      written += break_w;
+      pending_breaks--;
+    }
+
+    if (depth == 0) {
+      break;
+    }
+    struct _cbor_ser_frame* top = &frames[depth - 1];
+    bool is_map = (top->item->type == CBOR_TYPE_MAP);
+    size_t child_count = is_map ? top->item->metadata.map_metadata.end_ptr * 2
+                                : top->item->metadata.array_metadata.end_ptr;
+    size_t idx = top->idx++;
+    cur = _cbor_ser_container_child(top->item, is_map, idx);
+    if (idx + 1 == child_count) {
+      bool is_def = is_map ? (top->item->metadata.map_metadata.type ==
+                              _CBOR_METADATA_DEFINITE)
+                           : (top->item->metadata.array_metadata.type ==
+                              _CBOR_METADATA_DEFINITE);
+      pending_breaks = top->breaks + (is_def ? 0 : 1);
+      depth--;
+    }
+  }
+
+  if (frames != inline_frames) {
+    _cbor_free(frames);
+  }
+  return written;
+
+fail:
+  if (frames != inline_frames) {
+    _cbor_free(frames);
+  }
+  return 0;
+}
+
+size_t cbor_serialize(const cbor_item_t* item, unsigned char* buffer,
+                      size_t buffer_size) {
+  CBOR_ASSERT(item != NULL);
+  CBOR_ASSERT_VALID_TYPE(item->type);
+  switch (item->type) {
+    case CBOR_TYPE_UINT:
+      return cbor_serialize_uint(item, buffer, buffer_size);
+    case CBOR_TYPE_NEGINT:
+      return cbor_serialize_negint(item, buffer, buffer_size);
+    case CBOR_TYPE_BYTESTRING:
+      return cbor_serialize_bytestring(item, buffer, buffer_size);
+    case CBOR_TYPE_STRING:
+      return cbor_serialize_string(item, buffer, buffer_size);
+    case CBOR_TYPE_ARRAY:
+    case CBOR_TYPE_MAP:
+    case CBOR_TYPE_TAG:
+      return _cbor_serialize_iter(item, buffer, buffer_size);
+    case CBOR_TYPE_FLOAT_CTRL:
+      return cbor_serialize_float_ctrl(item, buffer, buffer_size);
     default:  // LCOV_EXCL_START
       _CBOR_UNREACHABLE;
       return 0;  // LCOV_EXCL_STOP
@@ -190,219 +633,43 @@ size_t cbor_serialize_alloc(const cbor_item_t* item, unsigned char** buffer,
 
 size_t cbor_serialize_uint(const cbor_item_t* item, unsigned char* buffer,
                            size_t buffer_size) {
-  CBOR_ASSERT(cbor_isa_uint(item));
-  CBOR_ASSERT(cbor_int_get_width(item) >= CBOR_INT_8 &&
-              cbor_int_get_width(item) <= CBOR_INT_64);
-  // cppcheck-suppress missingReturn
-  switch (cbor_int_get_width(item)) {
-    case CBOR_INT_8:
-      return cbor_encode_uint8(cbor_get_uint8(item), buffer, buffer_size);
-    case CBOR_INT_16:
-      return cbor_encode_uint16(cbor_get_uint16(item), buffer, buffer_size);
-    case CBOR_INT_32:
-      return cbor_encode_uint32(cbor_get_uint32(item), buffer, buffer_size);
-    case CBOR_INT_64:
-      return cbor_encode_uint64(cbor_get_uint64(item), buffer, buffer_size);
-    default:  // LCOV_EXCL_START
-      _CBOR_UNREACHABLE;
-      return 0;  // LCOV_EXCL_STOP
-  }
+  return _cbor_serialize_uint_inline(item, buffer, buffer_size);
 }
 
 size_t cbor_serialize_negint(const cbor_item_t* item, unsigned char* buffer,
                              size_t buffer_size) {
-  CBOR_ASSERT(cbor_isa_negint(item));
-  CBOR_ASSERT(cbor_int_get_width(item) >= CBOR_INT_8 &&
-              cbor_int_get_width(item) <= CBOR_INT_64);
-  // cppcheck-suppress missingReturn
-  switch (cbor_int_get_width(item)) {
-    case CBOR_INT_8:
-      return cbor_encode_negint8(cbor_get_uint8(item), buffer, buffer_size);
-    case CBOR_INT_16:
-      return cbor_encode_negint16(cbor_get_uint16(item), buffer, buffer_size);
-    case CBOR_INT_32:
-      return cbor_encode_negint32(cbor_get_uint32(item), buffer, buffer_size);
-    case CBOR_INT_64:
-      return cbor_encode_negint64(cbor_get_uint64(item), buffer, buffer_size);
-    default:  // LCOV_EXCL_START
-      _CBOR_UNREACHABLE;
-      return 0;  // LCOV_EXCL_STOP
-  }
+  return _cbor_serialize_negint_inline(item, buffer, buffer_size);
 }
 
 size_t cbor_serialize_bytestring(const cbor_item_t* item, unsigned char* buffer,
                                  size_t buffer_size) {
-  CBOR_ASSERT(cbor_isa_bytestring(item));
-  if (cbor_bytestring_is_definite(item)) {
-    size_t length = cbor_bytestring_length(item);
-    size_t written = cbor_encode_bytestring_start(length, buffer, buffer_size);
-    if (written > 0 && (buffer_size - written >= length)) {
-      // Empty bytestrings may have a NULL handle
-      if (length > 0) {
-        memcpy(buffer + written, cbor_bytestring_handle(item), length);
-      }
-      return written + length;
-    }
-    return 0;
-  } else {
-    CBOR_ASSERT(cbor_bytestring_is_indefinite(item));
-    size_t chunk_count = cbor_bytestring_chunk_count(item);
-    size_t written = cbor_encode_indef_bytestring_start(buffer, buffer_size);
-    if (written == 0) return 0;
-
-    cbor_item_t** chunks = cbor_bytestring_chunks_handle(item);
-    for (size_t i = 0; i < chunk_count; i++) {
-      size_t chunk_written = cbor_serialize_bytestring(
-          chunks[i], buffer + written, buffer_size - written);
-      if (chunk_written == 0) return 0;
-      written += chunk_written;
-    }
-
-    size_t break_written =
-        cbor_encode_break(buffer + written, buffer_size - written);
-    if (break_written == 0) return 0;
-    return written + break_written;
-  }
+  return _cbor_serialize_bytestring_inline(item, buffer, buffer_size);
 }
 
 size_t cbor_serialize_string(const cbor_item_t* item, unsigned char* buffer,
                              size_t buffer_size) {
-  CBOR_ASSERT(cbor_isa_string(item));
-  if (cbor_string_is_definite(item)) {
-    size_t length = cbor_string_length(item);
-    size_t written = cbor_encode_string_start(length, buffer, buffer_size);
-    if (written && (buffer_size - written >= length)) {
-      // Empty strings may have a NULL handle
-      if (length > 0) {
-        memcpy(buffer + written, cbor_string_handle(item), length);
-      }
-      return written + length;
-    }
-    return 0;
-  } else {
-    CBOR_ASSERT(cbor_string_is_indefinite(item));
-    size_t chunk_count = cbor_string_chunk_count(item);
-    size_t written = cbor_encode_indef_string_start(buffer, buffer_size);
-    if (written == 0) return 0;
-
-    cbor_item_t** chunks = cbor_string_chunks_handle(item);
-    for (size_t i = 0; i < chunk_count; i++) {
-      size_t chunk_written = cbor_serialize_string(chunks[i], buffer + written,
-                                                   buffer_size - written);
-      if (chunk_written == 0) return 0;
-      written += chunk_written;
-    }
-
-    size_t break_written =
-        cbor_encode_break(buffer + written, buffer_size - written);
-    if (break_written == 0) return 0;
-    return written + break_written;
-  }
+  return _cbor_serialize_string_inline(item, buffer, buffer_size);
 }
 
 size_t cbor_serialize_array(const cbor_item_t* item, unsigned char* buffer,
                             size_t buffer_size) {
   CBOR_ASSERT(cbor_isa_array(item));
-  size_t size = cbor_array_size(item), written = 0;
-  cbor_item_t** handle = cbor_array_handle(item);
-  if (cbor_array_is_definite(item)) {
-    written = cbor_encode_array_start(size, buffer, buffer_size);
-  } else {
-    CBOR_ASSERT(cbor_array_is_indefinite(item));
-    written = cbor_encode_indef_array_start(buffer, buffer_size);
-  }
-  if (written == 0) return 0;
-
-  for (size_t i = 0; i < size; i++) {
-    size_t item_written =
-        cbor_serialize(*(handle++), buffer + written, buffer_size - written);
-    if (item_written == 0) return 0;
-    written += item_written;
-  }
-
-  if (cbor_array_is_definite(item)) {
-    return written;
-  } else {
-    CBOR_ASSERT(cbor_array_is_indefinite(item));
-    size_t break_written =
-        cbor_encode_break(buffer + written, buffer_size - written);
-    if (break_written == 0) return 0;
-    return written + break_written;
-  }
+  return _cbor_serialize_iter(item, buffer, buffer_size);
 }
 
 size_t cbor_serialize_map(const cbor_item_t* item, unsigned char* buffer,
                           size_t buffer_size) {
   CBOR_ASSERT(cbor_isa_map(item));
-  size_t size = cbor_map_size(item), written = 0;
-  struct cbor_pair* handle = cbor_map_handle(item);
-
-  if (cbor_map_is_definite(item)) {
-    written = cbor_encode_map_start(size, buffer, buffer_size);
-  } else {
-    CBOR_ASSERT(cbor_map_is_indefinite(item));
-    written = cbor_encode_indef_map_start(buffer, buffer_size);
-  }
-  if (written == 0) return 0;
-
-  for (size_t i = 0; i < size; i++) {
-    size_t item_written =
-        cbor_serialize(handle->key, buffer + written, buffer_size - written);
-    if (item_written == 0) {
-      return 0;
-    }
-    written += item_written;
-    item_written = cbor_serialize((handle++)->value, buffer + written,
-                                  buffer_size - written);
-    if (item_written == 0) return 0;
-    written += item_written;
-  }
-
-  if (cbor_map_is_definite(item)) {
-    return written;
-  } else {
-    CBOR_ASSERT(cbor_map_is_indefinite(item));
-    size_t break_written =
-        cbor_encode_break(buffer + written, buffer_size - written);
-    if (break_written == 0) return 0;
-    return written + break_written;
-  }
+  return _cbor_serialize_iter(item, buffer, buffer_size);
 }
 
 size_t cbor_serialize_tag(const cbor_item_t* item, unsigned char* buffer,
                           size_t buffer_size) {
   CBOR_ASSERT(cbor_isa_tag(item));
-  size_t written = cbor_encode_tag(cbor_tag_value(item), buffer, buffer_size);
-  if (written == 0) return 0;
-
-  cbor_item_t* tagged = cbor_tag_item(item);
-  if (tagged == NULL) return 0;
-  size_t item_written = cbor_serialize(cbor_move(tagged), buffer + written,
-                                       buffer_size - written);
-  if (item_written == 0) return 0;
-  return written + item_written;
+  return _cbor_serialize_iter(item, buffer, buffer_size);
 }
 
 size_t cbor_serialize_float_ctrl(const cbor_item_t* item, unsigned char* buffer,
                                  size_t buffer_size) {
-  CBOR_ASSERT(cbor_isa_float_ctrl(item));
-  CBOR_ASSERT(cbor_float_get_width(item) >= CBOR_FLOAT_0 &&
-              cbor_float_get_width(item) <= CBOR_FLOAT_64);
-  // cppcheck-suppress missingReturn
-  switch (cbor_float_get_width(item)) {
-    case CBOR_FLOAT_0:
-      /* CTRL - special treatment */
-      return cbor_encode_ctrl(cbor_ctrl_value(item), buffer, buffer_size);
-    case CBOR_FLOAT_16:
-      return cbor_encode_half(cbor_float_get_float2(item), buffer, buffer_size);
-    case CBOR_FLOAT_32:
-      return cbor_encode_single(cbor_float_get_float4(item), buffer,
-                                buffer_size);
-    case CBOR_FLOAT_64:
-      return cbor_encode_double(cbor_float_get_float8(item), buffer,
-                                buffer_size);
-    default:  // LCOV_EXCL_START
-      _CBOR_UNREACHABLE;
-      return 0;  // LCOV_EXCL_STOP
-  }
+  return _cbor_serialize_float_ctrl_inline(item, buffer, buffer_size);
 }

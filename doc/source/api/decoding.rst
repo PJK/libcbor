@@ -172,12 +172,14 @@ libcbor's decoders as designed.
    (``2048`` by default; configurable at build time — see :doc:`/getting_started`),
    returning ``CBOR_ERR_MEMERROR`` if an input exceeds the limit. Both
    :func:`cbor_load` and :func:`cbor_decref` operate iteratively in constant
-   native stack space regardless of nesting depth. However, recursive
-   tree-walking routines — including :func:`cbor_serialize`,
-   :func:`cbor_serialized_size`, :func:`cbor_copy`, :func:`cbor_copy_definite`,
-   :func:`cbor_structurally_equal`, and ``cbor_describe``, as well as recursive
-   client code — use native call-stack frames proportional to the tree's depth.
-   Applications running on constrained thread stacks should lower
+   native stack space without heap traversal stacks, and the remaining
+   tree-walking routines — :func:`cbor_serialize`, :func:`cbor_serialized_size`,
+   :func:`cbor_copy`, :func:`cbor_copy_definite`,
+   :func:`cbor_structurally_equal`, and ``cbor_describe`` — also walk trees
+   iteratively using a small inline stack buffer that spills to the heap when
+   needed. Recursive client code traversing decoded trees still uses native
+   call-stack frames proportional to the tree's depth; applications with
+   recursive walkers on constrained thread stacks should lower
    ``CBOR_MAX_STACK_SIZE``, enforce a shallower depth limit before traversing
    decoded trees, or use :func:`cbor_stream_decode`.
 

@@ -458,8 +458,10 @@ CBOR_EXPORT cbor_item_t* cbor_move(cbor_item_t* item);
  * - **Tagged item**: two tags with no item set are equal if their tag numbers
  *   are, and a tag with no item set is never equal to one with an item.
  *
- * Runs in time linear in the encoded byte size of the items and performs no
- * additional memory allocations.
+ * Runs in time linear in the encoded byte size of the items. Uses a small
+ * fixed stack buffer with heap spillover for deeply nested trees (falling back
+ * to chunked recursion if allocation fails), so shallow trees perform no
+ * memory allocations.
  *
  * \rst
  * .. note::
