@@ -60,16 +60,31 @@ void* _cbor_realloc_multiple(void* pointer, size_t item_size,
  * `cbor_describe`).
  *
  * Trees whose pushed branching depth fits within this bound perform zero
- * traversal-stack heap allocations. Deeper trees spill to the heap; if that
- * allocation fails in a read-only walker, it falls back to chunked recursion
- * (one native C call frame per `_CBOR_WALKER_INLINE_STACK_SIZE` nesting
- * levels).
+ * traversal-stack heap allocations (tags, single-element arrays, and last-child
+ * tail steps consume 0 frames, so `K` frames typically cover `K+1` to `2K+`
+ * syntactic nesting levels). Deeper trees spill to the heap; if that allocation
+ * fails in a read-only walker, it falls back to chunked recursion (one native C
+ * call frame per `K` pushed levels).
  *
- * 16 keeps per-call inline buffers compact (~256-512 B depending on frame
- * size), matches a power-of-two doubling schedule up to `CBOR_MAX_STACK_SIZE`
- * (2048), avoids heap spills for typical nested CBOR payloads, and keeps even
- * worst-case OOM-fallback stack usage well below 128 KB. Override at compile
- * time via `-D_CBOR_WALKER_INLINE_STACK_SIZE=N`.
+ * Tuning tradeoffs (where `K = _CBOR_WALKER_INLINE_STACK_SIZE`, frame size is
+ * 16-32 B, and fixed per-call prologue/callee-saved overhead is ~70-140 B):
+ * - Per-call C stack cost grows linearly (`O(K)`): `K=16` uses ~330-630 B per
+ *   call vs. ~1.1-2.2 KB at `K=64` (paid on every non-leaf call, relevant for
+ *   small-stack / RTOS threads).
+ * - Spill threshold: values above typical payload nesting only benefit trees
+ *   whose pushed depth falls strictly between the old and new `K`; shallower
+ *   and much deeper trees run at the same speed.
+ * - OOM-fallback stack scales as `(D / K) * (overhead + K * elem_size) =
+ *   D * (overhead / K + elem_size)`: very small `K` (<= 4) lets `overhead / K`
+ *   dominate and can exceed 128 KB at depth 2048, whereas increasing `K` past
+ *   16 yields rapidly diminishing returns (~12 KB saved going 16 -> 64 at
+ *   depth 2048, while tripling normal per-call stack usage).
+ * - Heap growth alignment: powers of two (`8`, `16`, `32`, `64`) double cleanly
+ *   under default `CBOR_BUFFER_GROWTH = 2` to `CBOR_MAX_STACK_SIZE` (2048);
+ *   non-powers-of-two (e.g. `12`, `24`) overshoot to 3072 frames (+50% peak
+ *   heap on max-depth spills).
+ *
+ * Override at compile time via `-D_CBOR_WALKER_INLINE_STACK_SIZE=N`.
  */
 #ifndef _CBOR_WALKER_INLINE_STACK_SIZE
 #define _CBOR_WALKER_INLINE_STACK_SIZE 16
