@@ -322,15 +322,13 @@ struct _cbor_copy_frame {
   size_t idx;
 };
 
-#define _CBOR_COPY_INLINE_STACK 32
-
 static cbor_item_t* _cbor_copy_iter(const cbor_item_t* item,
                                     bool make_definite) {
   CBOR_ASSERT_VALID_TYPE(cbor_typeof(item));
 
-  struct _cbor_copy_frame inline_frames[_CBOR_COPY_INLINE_STACK];
+  struct _cbor_copy_frame inline_frames[_CBOR_WALKER_INLINE_STACK_SIZE];
   struct _cbor_copy_frame* frames = inline_frames;
-  size_t capacity = _CBOR_COPY_INLINE_STACK;
+  size_t capacity = _CBOR_WALKER_INLINE_STACK_SIZE;
   size_t depth = 0;
   cbor_item_t* root = NULL;
   const cbor_item_t* cur = item;
@@ -450,6 +448,8 @@ static cbor_item_t* _cbor_copy_iter(const cbor_item_t* item,
             frames, inline_frames, sizeof(struct _cbor_copy_frame), depth,
             &capacity);
         if (grown == NULL) {
+          // Unlike the read-only walkers, cbor_copy* already allocates and
+          // reports OOM by returning NULL, so no recursive fallback is needed.
           goto fail;
         }
         frames = grown;
@@ -584,14 +584,12 @@ struct _cbor_describe_frame {
   int indent;
 };
 
-#define _CBOR_DESCRIBE_INLINE_STACK 64
-
 static void _cbor_nested_describe(const cbor_item_t* cur, FILE* out,
                                   int indent) {
   const int indent_offset = 4;
-  struct _cbor_describe_frame inline_frames[_CBOR_DESCRIBE_INLINE_STACK];
+  struct _cbor_describe_frame inline_frames[_CBOR_WALKER_INLINE_STACK_SIZE];
   struct _cbor_describe_frame* frames = inline_frames;
-  size_t capacity = _CBOR_DESCRIBE_INLINE_STACK;
+  size_t capacity = _CBOR_WALKER_INLINE_STACK_SIZE;
   size_t depth = 0;
 
   for (;;) {
@@ -674,6 +672,11 @@ static void _cbor_nested_describe(const cbor_item_t* cur, FILE* out,
                   frames, inline_frames, sizeof(struct _cbor_describe_frame),
                   depth, &capacity);
               if (grown == NULL) {
+                // OOM recursive fallback: cbor_describe returns void and has no
+                // error channel, so rather than truncating output, recurse once
+                // per child. Each recursive call starts with a fresh inline
+                // stack of `_CBOR_WALKER_INLINE_STACK_SIZE` frames, bounding
+                // native recursion to 1 C frame per chunk of nesting levels.
                 for (size_t i = 0; i < size; i++) {
                   _cbor_nested_describe(items[i], out, child_indent);
                 }
@@ -707,6 +710,9 @@ static void _cbor_nested_describe(const cbor_item_t* cur, FILE* out,
                   frames, inline_frames, sizeof(struct _cbor_describe_frame),
                   depth, &capacity);
               if (grown == NULL) {
+                // OOM recursive fallback: same chunked-recursion strategy as
+                // arrays above so cbor_describe produces identical output even
+                // when heap spillover fails.
                 for (size_t i = 0; i < size; i++) {
                   fprintf(out, "%*sMap entry %zu\n", entry_indent, " ", i);
                   _cbor_nested_describe(pairs[i].key, out, child_indent);

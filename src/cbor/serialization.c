@@ -154,8 +154,6 @@ struct _cbor_size_frame {
   size_t idx;
 };
 
-#define _CBOR_SER_INLINE_STACK 64
-
 size_t cbor_serialized_size(const cbor_item_t* item) {
   CBOR_ASSERT(item != NULL);
   CBOR_ASSERT_VALID_TYPE(item->type);
@@ -167,9 +165,9 @@ size_t cbor_serialized_size(const cbor_item_t* item) {
     return total;
   }
 
-  struct _cbor_size_frame inline_frames[_CBOR_SER_INLINE_STACK];
+  struct _cbor_size_frame inline_frames[_CBOR_WALKER_INLINE_STACK_SIZE];
   struct _cbor_size_frame* frames = inline_frames;
-  size_t capacity = _CBOR_SER_INLINE_STACK;
+  size_t capacity = _CBOR_WALKER_INLINE_STACK_SIZE;
   size_t depth = 0;
   size_t total = 0;
   const cbor_item_t* cur = item;
@@ -215,6 +213,12 @@ size_t cbor_serialized_size(const cbor_item_t* item) {
               frames, inline_frames, sizeof(struct _cbor_size_frame), depth,
               &capacity);
           if (grown == NULL) {
+            // OOM recursive fallback: cbor_serialized_size returns 0 only on
+            // size_t overflow or an unset tag, not allocation failure. When
+            // heap spillover fails (e.g. under a tight capping allocator),
+            // recurse once per child so each recursive invocation gets a fresh
+            // `_CBOR_WALKER_INLINE_STACK_SIZE`-frame inline stack, bounding
+            // native recursion to 1 C frame per chunk of nesting levels.
             for (size_t i = 0; i < child_count; i++) {
               size_t child_size = cbor_serialized_size(
                   _cbor_ser_container_child(cur, is_map, i));
@@ -433,9 +437,9 @@ struct _cbor_ser_frame {
 
 static size_t _cbor_serialize_iter(const cbor_item_t* cur,
                                    unsigned char* buffer, size_t buffer_size) {
-  struct _cbor_ser_frame inline_frames[_CBOR_SER_INLINE_STACK];
+  struct _cbor_ser_frame inline_frames[_CBOR_WALKER_INLINE_STACK_SIZE];
   struct _cbor_ser_frame* frames = inline_frames;
-  size_t capacity = _CBOR_SER_INLINE_STACK;
+  size_t capacity = _CBOR_WALKER_INLINE_STACK_SIZE;
   size_t depth = 0;
   size_t written = 0;
   size_t pending_breaks = 0;
@@ -491,6 +495,14 @@ static size_t _cbor_serialize_iter(const cbor_item_t* cur,
               frames, inline_frames, sizeof(struct _cbor_ser_frame), depth,
               &capacity);
           if (grown == NULL) {
+            // OOM recursive fallback: cbor_serialize* into a caller-provided
+            // buffer must not fail due to traversal-stack OOM (and
+            // cbor_serialize_alloc relies on written == serialized_size).
+            // Recursing once per child gives each call a fresh
+            // `_CBOR_WALKER_INLINE_STACK_SIZE`-frame inline stack (1 C call
+            // frame per chunk of nesting levels). `pending_breaks` still holds
+            // any enclosing tail breaks, which are emitted right after `cur`'s
+            // own break at `finish_node`.
             for (size_t i = 0; i < child_count; i++) {
               size_t child_w = _cbor_serialize_iter(
                   _cbor_ser_container_child(cur, is_map, i), buffer + written,

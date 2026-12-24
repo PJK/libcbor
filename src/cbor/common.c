@@ -365,8 +365,6 @@ struct _cbor_eq_frame {
   size_t idx;
 };
 
-#define _CBOR_EQ_INLINE_STACK 64
-
 bool cbor_structurally_equal(const cbor_item_t* item1,
                              const cbor_item_t* item2) {
   CBOR_ASSERT(item1 != NULL);
@@ -379,9 +377,9 @@ bool cbor_structurally_equal(const cbor_item_t* item1,
     return _cbor_leaf_structurally_equal(item1, item2);
   }
 
-  struct _cbor_eq_frame inline_frames[_CBOR_EQ_INLINE_STACK];
+  struct _cbor_eq_frame inline_frames[_CBOR_WALKER_INLINE_STACK_SIZE];
   struct _cbor_eq_frame* frames = inline_frames;
-  size_t capacity = _CBOR_EQ_INLINE_STACK;
+  size_t capacity = _CBOR_WALKER_INLINE_STACK_SIZE;
   size_t depth = 0;
   bool equal = true;
   const cbor_item_t* a = item1;
@@ -441,6 +439,13 @@ bool cbor_structurally_equal(const cbor_item_t* item1,
                 frames, inline_frames, sizeof(struct _cbor_eq_frame), depth,
                 &capacity);
             if (grown == NULL) {
+              // OOM recursive fallback: cbor_structurally_equal returns bool
+              // and cannot report allocation failure (returning false on OOM
+              // would silently report equal items as unequal). Instead, recurse
+              // once per child pair so each recursive call gets a fresh
+              // `_CBOR_WALKER_INLINE_STACK_SIZE`-frame inline stack, bounding
+              // native recursion to 1 C frame per chunk of nesting levels while
+              // preserving exact results.
               for (size_t i = 0; i < child_count; i++) {
                 if (!cbor_structurally_equal(
                         _cbor_eq_container_child(a, is_map, i),

@@ -8,6 +8,7 @@
 
 #include "assertions.h"
 #include "cbor.h"
+#include "cbor/internal/memory_utils.h"
 
 static size_t generate_overflow_data(unsigned char** overflow_data) {
   int i;
@@ -704,7 +705,8 @@ static void test_deep_walkers_programmatic_mixed(void** _state _CBOR_UNUSED) {
 // fails past the inline stack capacity, and OOM cleanup in cbor_copy when stack
 // growth itself fails.
 static void test_deep_walkers_oom_fallback(void** _state _CBOR_UNUSED) {
-  const size_t depth = 200;  // Exceeds inline stack (64 frames) > 3x
+  // Exceeds the inline stack by > 3x so chunked recursion runs multiple levels.
+  const size_t depth = _CBOR_WALKER_INLINE_STACK_SIZE * 4;
   cbor_item_t* tree = build_deep_mixed_tree(depth, 10);
   cbor_item_t* copy = cbor_copy(tree);
   cbor_item_t* diff = build_deep_mixed_tree(depth, 11);
@@ -721,7 +723,7 @@ static void test_deep_walkers_oom_fallback(void** _state _CBOR_UNUSED) {
   unsigned char* oom_bytes = (unsigned char*)malloc(expected_size);
   assert_non_null(oom_bytes);
 
-  // Build a left-leaning array(2) tree past inline stack (64) with an unset
+  // Build a left-leaning array(2) tree past the inline stack with an unset
   // tag leaf to exercise array spill + OOM fallback in cbor_describe,
   // cbor_serialized_size, and cbor_serialize.
   cbor_item_t* unset_tree = cbor_new_tag(99);
@@ -802,14 +804,15 @@ static void test_deep_walkers_oom_fallback(void** _state _CBOR_UNUSED) {
   cbor_decref(&copy);
   cbor_decref(&tree);
 
-  // Exercise OOM at every allocation point during a deep cbor_copy (depth 50
-  // has 40 container levels, crossing the 32-frame inline stack and exercising
-  // both spill-failure and heap-stack-free on failure).
-  cbor_item_t* deep_small = build_deep_mixed_tree(50, 5);
+  // Exercise OOM at every allocation point during a deep cbor_copy; 4 of every
+  // 5 levels push a frame, so ((K + 8) * 5 / 4) levels reliably cross the
+  // inline stack and exercise both spill-failure and heap-stack-free on fail.
+  const size_t copy_depth = ((_CBOR_WALKER_INLINE_STACK_SIZE + 8) * 5) / 4;
+  cbor_item_t* deep_small = build_deep_mixed_tree(copy_depth, 5);
   live_allocations = 0;
   cbor_set_allocs(limited_counting_malloc, limited_counting_realloc,
                   counting_free);
-  for (size_t budget = 0; budget < 300; budget++) {
+  for (size_t budget = 0; budget < copy_depth * 8; budget++) {
     fail_after_allocs = budget;
     cbor_item_t* res = cbor_copy(deep_small);
     if (res != NULL) {

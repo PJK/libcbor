@@ -54,6 +54,30 @@ void* _cbor_alloc_multiple(size_t item_size, size_t item_count);
 void* _cbor_realloc_multiple(void* pointer, size_t item_size,
                              size_t item_count);
 
+/** Default number of traversal frames kept on the native C stack before
+ * spilling to the heap in iterative tree walkers (`cbor_copy*`,
+ * `cbor_serialize*`, `cbor_serialized_size`, `cbor_structurally_equal`, and
+ * `cbor_describe`).
+ *
+ * Trees whose pushed branching depth fits within this bound perform zero
+ * traversal-stack heap allocations. Deeper trees spill to the heap; if that
+ * allocation fails in a read-only walker, it falls back to chunked recursion
+ * (one native C call frame per `_CBOR_WALKER_INLINE_STACK_SIZE` nesting
+ * levels).
+ *
+ * 16 keeps per-call inline buffers compact (~256-512 B depending on frame
+ * size), matches a power-of-two doubling schedule up to `CBOR_MAX_STACK_SIZE`
+ * (2048), avoids heap spills for typical nested CBOR payloads, and keeps even
+ * worst-case OOM-fallback stack usage well below 128 KB. Override at compile
+ * time via `-D_CBOR_WALKER_INLINE_STACK_SIZE=N`.
+ */
+#ifndef _CBOR_WALKER_INLINE_STACK_SIZE
+#define _CBOR_WALKER_INLINE_STACK_SIZE 16
+#endif
+#if _CBOR_WALKER_INLINE_STACK_SIZE < 1
+#error "_CBOR_WALKER_INLINE_STACK_SIZE must be at least 1"
+#endif
+
 /** Grow an inline-backed stack buffer to the heap, or reallocate an existing
  * heap buffer.
  *
