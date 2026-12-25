@@ -19,6 +19,7 @@
 
 #define _POSIX_C_SOURCE 200809L
 
+#include <pthread.h>
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -38,6 +39,13 @@
 #else
 #define BENCH_NOINLINE
 #endif
+
+/* Operations missing from older versions are left out of the case list. */
+#define CBOR_AT_LEAST(major, minor) \
+  (CBOR_MAJOR_VERSION > (major) ||  \
+   (CBOR_MAJOR_VERSION == (major) && CBOR_MINOR_VERSION >= (minor)))
+#define HAS_COPY_DEFINITE CBOR_AT_LEAST(0, 13)
+#define HAS_STRUCTURALLY_EQUAL CBOR_AT_LEAST(0, 14)
 
 #ifndef BENCH_DATA_DIR
 #define BENCH_DATA_DIR "data"
@@ -230,6 +238,17 @@ static void gen_deep(struct buffer* b) {
   EMIT(b, cbor_encode_uint8(0, tail, avail));
 }
 
+/* 2000 nested two-element arrays, each holding the next one first: [[..., 1],
+ * 1]. Unlike gen_deep, a walk has to come back to every level. */
+static void gen_deep_first(struct buffer* b) {
+  for (size_t i = 0; i < 2000; i++) {
+    EMIT(b, cbor_encode_array_start(2, tail, avail));
+  }
+  for (size_t i = 0; i < 2001; i++) {
+    EMIT(b, cbor_encode_uint8(1, tail, avail));
+  }
+}
+
 /* Indefinite containers and chunked strings, plus tags and simple values. */
 static void gen_indefinite(struct buffer* b) {
   EMIT(b, cbor_encode_indef_array_start(tail, avail));
@@ -278,6 +297,7 @@ static void generate_inputs(void) {
       {"bytes_64k", gen_bytes, 0},
       {"tiny_nested", gen_tiny_nested, 0},
       {"deep_2000", gen_deep, 0},
+      {"deep_first_2000", gen_deep_first, 0},
       {"indefinite", gen_indefinite, 0},
       {"hostile_claim", gen_hostile_claim, INPUT_INVALID},
       {"hostile_nested_claims", gen_hostile_nested_claims, INPUT_INVALID},
@@ -700,6 +720,10 @@ struct state {
   struct tape tape;
   cbor_item_t** items;
   size_t item_count;
+  /* Second, equal set of items, for comparisons. */
+  cbor_item_t** others;
+  size_t other_count;
+  FILE* sink;
   unsigned char* out;
   size_t out_size;
 };
@@ -728,15 +752,37 @@ static bool setup_tape(struct state* s) {
   return true;
 }
 
+static cbor_item_t** build_items(const struct tape* t) {
+  cbor_item_t** items = xmalloc(t->items * sizeof(cbor_item_t*));
+  size_t pos = 0;
+  for (size_t i = 0; i < t->items; i++) items[i] = build_item(t, &pos);
+  return items;
+}
+
 static bool setup_items(struct state* s) {
   if (!setup_tape(s)) return false;
-  s->items = xmalloc(s->tape.items * sizeof(cbor_item_t*));
-  size_t pos = 0;
-  for (size_t i = 0; i < s->tape.items; i++) {
-    s->items[s->item_count++] = build_item(&s->tape, &pos);
-  }
+  s->items = build_items(&s->tape);
+  s->item_count = s->tape.items;
   return true;
 }
+
+#if HAS_STRUCTURALLY_EQUAL
+static bool setup_pairs(struct state* s) {
+  if (!setup_items(s)) return false;
+  s->others = build_items(&s->tape);
+  s->other_count = s->tape.items;
+  return true;
+}
+#endif
+
+#if CBOR_PRETTY_PRINTER
+static bool setup_sink(struct state* s) {
+  if (!setup_items(s)) return false;
+  s->sink = fopen("/dev/null", "w");
+  CHECK(s->sink != NULL);
+  return true;
+}
+#endif
 
 static void run_load(struct state* s) {
   const struct buffer* in = &s->input->bytes;
@@ -775,6 +821,46 @@ static void run_serialize(struct state* s) {
   }
 }
 
+static void run_size(struct state* s) {
+  for (size_t i = 0; i < s->item_count; i++) {
+    CHECK(cbor_serialized_size(s->items[i]) > 0);
+  }
+}
+
+static void run_copy(struct state* s) {
+  for (size_t i = 0; i < s->item_count; i++) {
+    cbor_item_t* copy = cbor_copy(s->items[i]);
+    CHECK(copy != NULL);
+    cbor_decref(&copy);
+  }
+}
+
+#if HAS_COPY_DEFINITE
+static void run_copy_definite(struct state* s) {
+  for (size_t i = 0; i < s->item_count; i++) {
+    cbor_item_t* copy = cbor_copy_definite(s->items[i]);
+    CHECK(copy != NULL);
+    cbor_decref(&copy);
+  }
+}
+#endif
+
+#if HAS_STRUCTURALLY_EQUAL
+static void run_equal(struct state* s) {
+  for (size_t i = 0; i < s->item_count; i++) {
+    CHECK(cbor_structurally_equal(s->items[i], s->others[i]));
+  }
+}
+#endif
+
+#if CBOR_PRETTY_PRINTER
+static void run_describe(struct state* s) {
+  for (size_t i = 0; i < s->item_count; i++) {
+    cbor_describe(s->items[i], s->sink);
+  }
+}
+#endif
+
 static void run_build(struct state* s) {
   size_t pos = 0;
   for (size_t i = 0; i < s->tape.items; i++) {
@@ -792,6 +878,21 @@ static const struct operation operations[] = {
     {"decode", "cbor_stream_decode with no-op callbacks", setup_valid,
      run_decode},
     {"serialize", "cbor_serialize of a built item", setup_items, run_serialize},
+    {"size", "cbor_serialized_size of a built item", setup_items, run_size},
+    {"copy", "cbor_copy of a built item, then cbor_decref", setup_items,
+     run_copy},
+#if HAS_COPY_DEFINITE
+    {"copy_definite", "cbor_copy_definite of a built item, then cbor_decref",
+     setup_items, run_copy_definite},
+#endif
+#if HAS_STRUCTURALLY_EQUAL
+    {"equal", "cbor_structurally_equal of two equal built items", setup_pairs,
+     run_equal},
+#endif
+#if CBOR_PRETTY_PRINTER
+    {"describe", "cbor_describe of a built item to /dev/null", setup_sink,
+     run_describe},
+#endif
     {"build", "cbor_build_*/cbor_new_* and cbor_decref", setup_tape, run_build},
     {"encode", "cbor_encode_* streaming encoder", setup_tape, run_encode},
 };
@@ -801,6 +902,9 @@ static const struct operation operations[] = {
 static void teardown(struct state* s) {
   for (size_t i = 0; i < s->item_count; i++) cbor_decref(&s->items[i]);
   free(s->items);
+  for (size_t i = 0; i < s->other_count; i++) cbor_decref(&s->others[i]);
+  free(s->others);
+  if (s->sink != NULL) fclose(s->sink);
   free(s->tape.events);
   free(s->out);
   memset(s, 0, sizeof(*s));
@@ -951,6 +1055,68 @@ static void do_alloc(const struct bench_case* c, struct state* s,
   }
 }
 
+/*
+ * Native stack usage. The case runs on a thread whose stack is filled with a
+ * known byte; the deepest byte that changed gives the usage.
+ *
+ *   high  | thread startup and measure_stack   not measured
+ *         | the pad in run_below_pad           not measured
+ *         | bench_measured and everything below it
+ *   low   | still filled with STACK_FILL
+ */
+#define STACK_SIZE ((size_t)4 << 20)
+#define STACK_PAD 16384
+#define STACK_FILL 0xA5
+
+struct stack_run {
+  const struct bench_case* c;
+  struct state* s;
+  unsigned char* stack;
+  size_t used;
+};
+
+/* Runs the case below a pad, and returns the address of the pad's low end. */
+BENCH_NOINLINE static uintptr_t run_below_pad(const struct stack_run* r) {
+  volatile unsigned char pad[STACK_PAD];
+  pad[0] = 0;
+  bench_measured(r->c->op, r->s, 1);
+  return (uintptr_t)&pad[0];
+}
+
+static void* measure_stack(void* arg) {
+  struct stack_run* r = arg;
+  /* Resolve symbols and set up this thread's allocator state first; both use
+   * more stack than libcbor. */
+  uintptr_t top = run_below_pad(r);
+  /* Refill everything below the middle of the pad: far from this frame, and
+   * well above the measured region. */
+  memset(r->stack, STACK_FILL,
+         (size_t)(top - (uintptr_t)r->stack) + STACK_PAD / 2);
+  CHECK(run_below_pad(r) == top);
+  size_t untouched = 0;
+  while (r->stack[untouched] == STACK_FILL) untouched++;
+  CHECK(untouched > 0);
+  r->used = (size_t)(top - (uintptr_t)r->stack) - untouched;
+  return NULL;
+}
+
+static void do_stack(const struct bench_case* c, struct state* s,
+                     const char* name) {
+  /* build_item is recursive, so this would measure the harness. */
+  if (c->op->run == run_build) return;
+  struct stack_run r = {.c = c, .s = s};
+  CHECK(posix_memalign((void**)&r.stack, 65536, STACK_SIZE) == 0);
+  pthread_attr_t attr;
+  pthread_t thread;
+  CHECK(pthread_attr_init(&attr) == 0);
+  CHECK(pthread_attr_setstack(&attr, r.stack, STACK_SIZE) == 0);
+  CHECK(pthread_create(&thread, &attr, measure_stack, &r) == 0);
+  CHECK(pthread_join(thread, NULL) == 0);
+  pthread_attr_destroy(&attr);
+  printf("%s\tstack_bytes\t%zu\n", name, r.used);
+  free(r.stack);
+}
+
 static double now_ns(void) {
   struct timespec ts;
   CHECK(clock_gettime(CLOCK_MONOTONIC, &ts) == 0);
@@ -1023,6 +1189,7 @@ static void usage(void) {
       "  run     Run each case once after a warmup run, for use under\n"
       "          valgrind --tool=callgrind --toggle-collect='bench_measured*'\n"
       "  alloc   Print allocation counts, bytes and peak bytes\n"
+      "  stack   Print the native stack bytes used\n"
       "  time    Print the minimum and median wall-clock ns per run\n"
       "  check   Check that encode and serialize reproduce the inputs\n"
       "\n"
@@ -1051,6 +1218,8 @@ int main(int argc, char** argv) {
   } else if (strcmp(command, "alloc") == 0) {
     cbor_set_allocs(counting_malloc, counting_realloc, counting_free);
     f = do_alloc;
+  } else if (strcmp(command, "stack") == 0) {
+    f = do_stack;
   } else if (strcmp(command, "time") == 0) {
     f = do_time;
   } else if (strcmp(command, "check") == 0) {

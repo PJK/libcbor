@@ -8,6 +8,7 @@ A harness for catching performance regressions between two versions of libcbor
 | `instructions` | Instructions executed, counted by callgrind | Exact for a given compiler, libc and CPU architecture |
 | `allocs`, `reallocs` | Calls to the allocator, through `cbor_set_allocs` | Exact |
 | `alloc_bytes`, `peak_bytes` | Bytes requested, and the peak of live bytes | Exact |
+| `stack_bytes` | Deepest native stack use, on a thread with a pre-filled stack | Exact for a given compiler, libc and CPU architecture |
 | `text_bytes` | Size of the library's code (`size`) | Exact |
 | `ns_min`, `ns_median` | Wall-clock time per run | Noisy: use for local runs, not for gating |
 
@@ -27,8 +28,9 @@ bench/compare.sh --filter '^load/'        # only cbor_load cases
 
 The script builds libcbor at both versions (shared, Release, no LTO by
 default), builds this checkout's harness against each, and prints a Markdown
-report with the changes that cross the thresholds in
-[`compare.py`](compare.py) and the full results. `--static` and `--lto`
+report: a matrix of every operation and metric, the regressions, and the full
+results per operation. The thresholds are in [`compare.py`](compare.py).
+`--static` and `--lto`
 change the build; `--out DIR` keeps the builds and raw results; `--fail`
 exits with status 1 on a regression.
 
@@ -72,7 +74,7 @@ valgrind --tool=callgrind --toggle-collect='bench_measured*' \
 ```
 
 `run` runs the case once to warm up, then once inside `bench_measured`. The
-other commands are `alloc`, `time`, and `check`. `check` verifies that
+other commands are `alloc`, `stack`, `time`, and `check`. `check` verifies that
 `encode` and `serialize` reproduce every input byte for byte. Output is
 tab-separated `case`, `metric`, `value`. Every case is `operation/input`.
 
@@ -83,11 +85,18 @@ tab-separated `case`, `metric`, `value`. Every case is `operation/input`.
 | `load` | `cbor_load`, then `cbor_decref` |
 | `decode` | `cbor_stream_decode` with no-op callbacks |
 | `serialize` | `cbor_serialize` of an item built beforehand |
+| `size` | `cbor_serialized_size` of an item built beforehand |
+| `copy` | `cbor_copy` of an item built beforehand, then `cbor_decref` |
+| `copy_definite` | `cbor_copy_definite` of an item built beforehand, then `cbor_decref` |
+| `equal` | `cbor_structurally_equal` of two equal items built beforehand |
+| `describe` | `cbor_describe` of an item built beforehand, to `/dev/null` |
 | `build` | Building items with `cbor_build_*` and `cbor_new_*`, then `cbor_decref` |
 | `encode` | The streaming encoder, `cbor_encode_*` |
 
 `build` and `encode` replay a recording of the input's decoder callbacks, so
-the decoder is not part of their cost.
+the decoder is not part of their cost. `build` has no `stack_bytes`, because
+the replay is itself recursive. Operations that a version does not have
+(`copy_definite` before 0.13.0, `equal` before 0.14.0) are left out.
 
 ## Inputs
 
@@ -102,7 +111,8 @@ the decoder is not part of their cost.
   encoded by its `libcbor-stream` row.
 - Synthetic shapes, generated at startup: flat arrays and maps of integers,
   strings, and floats (`uints`, `negint_map`, `strings`, `floats`), a 64 KiB
-  byte string, many tiny nested containers, 2000-deep nesting, and
+  byte string, many tiny nested containers, 2000-deep nesting in the only
+  (`deep_2000`) or the first of two (`deep_first_2000`) array elements, and
   indefinite-length items. These cover the shapes measured in
   [#469](https://github.com/PJK/libcbor/pull/469).
 - `hostile_*`: invalid inputs that declare far more items than they contain
