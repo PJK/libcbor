@@ -613,6 +613,23 @@ static void test_serialize_unassigned_ctrl(void** _state _CBOR_UNUSED) {
   cbor_decref(&item);
 }
 
+static void test_serialize_reserved_ctrl(void** _state _CBOR_UNUSED) {
+  // Simple values 24 to 31 are reserved by RFC 8949 Section 3.3 and have no
+  // well-formed encoding
+  for (uint8_t value = 24; value <= 31; value++) {
+    cbor_item_t* item = cbor_build_ctrl(value);
+    assert_serialization_fails(item);
+    cbor_decref(&item);
+  }
+}
+
+static void test_serialize_nested_reserved_ctrl(void** _state _CBOR_UNUSED) {
+  cbor_item_t* item = cbor_new_definite_array(1);
+  assert_true(cbor_array_push(item, cbor_move(cbor_build_ctrl(24))));
+  assert_serialization_fails(item);
+  cbor_decref(&item);
+}
+
 static void test_auto_serialize(void** _state _CBOR_UNUSED) {
   cbor_item_t* item = cbor_new_definite_array(4);
   for (size_t i = 0; i < 4; i++) {
@@ -814,6 +831,8 @@ int main(void) {
       cmocka_unit_test(test_serialize_ctrl),
       cmocka_unit_test(test_serialize_long_ctrl),
       cmocka_unit_test(test_serialize_unassigned_ctrl),
+      cmocka_unit_test(test_serialize_reserved_ctrl),
+      cmocka_unit_test(test_serialize_nested_reserved_ctrl),
       cmocka_unit_test(test_auto_serialize),
       cmocka_unit_test(test_auto_serialize_no_size),
       cmocka_unit_test(test_auto_serialize_too_large),

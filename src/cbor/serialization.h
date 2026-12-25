@@ -36,8 +36,9 @@ _CBOR_NODISCARD CBOR_EXPORT size_t cbor_serialize(const cbor_item_t* item,
  * Time complexity is proportional to the number of nested items.
  *
  * @param item A data item
- * @return Length (>= 1) of the item when serialized. 0 if the length overflows
- * `size_t`.
+ * @return Length (>= 1) of the item when serialized. 0 if the item cannot be
+ * serialized, e.g. because the length overflows `size_t` or because it carries
+ * a reserved simple value (see #cbor_encode_ctrl).
  */
 _CBOR_NODISCARD CBOR_EXPORT size_t
 cbor_serialized_size(const cbor_item_t* item);
@@ -157,7 +158,8 @@ _CBOR_NODISCARD CBOR_EXPORT size_t cbor_serialize_tag(const cbor_item_t* item,
  * @param[out] buffer Buffer to serialize to
  * @param buffer_size Size of the \p buffer
  * @return Length of the result
- * @return 0 if the \p buffer_size doesn't fit the result
+ * @return 0 if the \p buffer_size doesn't fit the result, or if \p item
+ * carries a reserved simple value (see #cbor_encode_ctrl)
  */
 _CBOR_NODISCARD CBOR_EXPORT size_t cbor_serialize_float_ctrl(
     const cbor_item_t* item, cbor_mutable_data buffer, size_t buffer_size);
