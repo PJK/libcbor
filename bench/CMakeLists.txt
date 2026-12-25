@@ -24,7 +24,9 @@ else()
 endif()
 
 add_executable(libcbor_bench bench.c)
-target_link_libraries(libcbor_bench ${BENCH_LIBCBOR})
+set(THREADS_PREFER_PTHREAD_FLAG ON)
+find_package(Threads REQUIRED)
+target_link_libraries(libcbor_bench ${BENCH_LIBCBOR} Threads::Threads)
 target_compile_definitions(libcbor_bench PRIVATE
   BENCH_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
 if(NOT MSVC)
