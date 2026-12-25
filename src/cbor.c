@@ -4,12 +4,12 @@
  */
 
 #include <stdbool.h>
+#include <stdint.h>
 #include <string.h>
 
 #include "cbor.h"
 #include "cbor/internal/builder_callbacks.h"
 #include "cbor/internal/loaders.h"
-#include "cbor/internal/map_utils.h"
 #include "cbor/internal/memory_utils.h"
 #include "cbor/internal/walker.h"
 
@@ -126,86 +126,81 @@ error:
   return NULL;
 }
 
-static cbor_item_t* _cbor_copy_int(const cbor_item_t* item, bool negative) {
-  CBOR_ASSERT(cbor_isa_uint(item) || cbor_isa_negint(item));
-  CBOR_ASSERT(cbor_int_get_width(item) >= CBOR_INT_8 &&
-              cbor_int_get_width(item) <= CBOR_INT_64);
-  cbor_item_t* res = NULL;
-  switch (cbor_int_get_width(item)) {
-    case CBOR_INT_8:
-      res = cbor_build_uint8(cbor_get_uint8(item));
-      break;
-    case CBOR_INT_16:
-      res = cbor_build_uint16(cbor_get_uint16(item));
-      break;
-    case CBOR_INT_32:
-      res = cbor_build_uint32(cbor_get_uint32(item));
-      break;
-    case CBOR_INT_64:
-      res = cbor_build_uint64(cbor_get_uint64(item));
-      break;
+// Copy an integer, float, or control value: a single block with inline data
+static cbor_item_t* _cbor_copy_scalar(const cbor_item_t* item) {
+  size_t data_size = 0;
+  if (item->type != CBOR_TYPE_FLOAT_CTRL) {
+    data_size = (size_t)1 << item->metadata.int_metadata.width;
+  } else if (item->metadata.float_ctrl_metadata.width == CBOR_FLOAT_64) {
+    data_size = 8;
+  } else if (item->metadata.float_ctrl_metadata.width != CBOR_FLOAT_0) {
+    data_size = 4;  // Half-precision floats are stored as `float`
   }
 
+  cbor_item_t* res = _cbor_malloc(sizeof(cbor_item_t) + data_size);
   if (res == NULL) return NULL;
-  if (negative) cbor_mark_negint(res);
-
-  return res;
-}
-
-static cbor_item_t* _cbor_copy_float_ctrl(const cbor_item_t* item) {
-  CBOR_ASSERT(cbor_isa_float_ctrl(item));
-  CBOR_ASSERT(cbor_float_get_width(item) >= CBOR_FLOAT_0 &&
-              cbor_float_get_width(item) <= CBOR_FLOAT_64);
-  switch (cbor_float_get_width(item)) {
-    case CBOR_FLOAT_0:
-      return cbor_build_ctrl(cbor_ctrl_value(item));
-    case CBOR_FLOAT_16:
-      return cbor_build_float2(cbor_float_get_float2(item));
-    case CBOR_FLOAT_32:
-      return cbor_build_float4(cbor_float_get_float4(item));
-    case CBOR_FLOAT_64:
-      return cbor_build_float8(cbor_float_get_float8(item));
-    default:  // LCOV_EXCL_START
-      _CBOR_UNREACHABLE;
-      return NULL;  // LCOV_EXCL_STOP
+  *res = *item;
+  res->refcount = 1;
+  res->data = NULL;
+  if (data_size > 0) {
+    res->data = (unsigned char*)res + sizeof(cbor_item_t);
+    memcpy(res->data, item->data, data_size);
   }
+  return res;
 }
 
 // Copy a definite byte or text string
 static cbor_item_t* _cbor_copy_definite_string(const cbor_item_t* item) {
-  if (item->type == CBOR_TYPE_BYTESTRING) {
-    CBOR_ASSERT(cbor_bytestring_is_definite(item));
-    return cbor_build_bytestring(item->data,
-                                 item->metadata.bytestring_metadata.length);
+  CBOR_ASSERT(item->type == CBOR_TYPE_BYTESTRING
+                  ? cbor_bytestring_is_definite(item)
+                  : cbor_string_is_definite(item));
+  const size_t length = item->type == CBOR_TYPE_BYTESTRING
+                            ? item->metadata.bytestring_metadata.length
+                            : item->metadata.string_metadata.length;
+  cbor_item_t* res = _cbor_malloc(sizeof(cbor_item_t));
+  if (res == NULL) return NULL;
+  // The metadata includes the codepoint count, so there is no need to decode
+  // the text again
+  *res = *item;
+  res->refcount = 1;
+  res->data = NULL;
+  // Do not allocate for empty strings, see cbor_build_stringn
+  if (length > 0) {
+    res->data = _cbor_malloc(length);
+    if (res->data == NULL) {
+      _cbor_free(res);
+      return NULL;
+    }
+    memcpy(res->data, item->data, length);
   }
-  CBOR_ASSERT(cbor_string_is_definite(item));
-  return cbor_build_stringn((const char*)item->data,
-                            item->metadata.string_metadata.length);
+  return res;
 }
 
 // Copy an indefinite byte or text string chunk by chunk
 static cbor_item_t* _cbor_copy_chunks(const cbor_item_t* item) {
-  const bool is_bytes = cbor_isa_bytestring(item);
-  const struct cbor_indefinite_string_data* data =
+  const struct cbor_indefinite_string_data* src =
       (const struct cbor_indefinite_string_data*)item->data;
-  cbor_item_t* res = is_bytes ? cbor_new_indefinite_bytestring()
-                              : cbor_new_indefinite_string();
-  if (res == NULL) return NULL;
-  for (size_t i = 0; i < data->chunk_count; i++) {
-    cbor_item_t* chunk = _cbor_copy_definite_string(data->chunks[i]);
-    if (chunk == NULL) {
-      cbor_decref(&res);
-      return NULL;
-    }
-    bool added = is_bytes ? cbor_bytestring_add_chunk(res, chunk)
-                          : cbor_string_add_chunk(res, chunk);
-    cbor_decref(&chunk);
-    if (!added) {
-      cbor_decref(&res);
-      return NULL;
-    }
+  cbor_item_t* res = item->type == CBOR_TYPE_BYTESTRING
+                         ? cbor_new_indefinite_bytestring()
+                         : cbor_new_indefinite_string();
+  if (res == NULL || src->chunk_count == 0) return res;
+
+  struct cbor_indefinite_string_data* dst =
+      (struct cbor_indefinite_string_data*)res->data;
+  dst->chunks = _cbor_alloc_multiple(sizeof(cbor_item_t*), src->chunk_count);
+  if (dst->chunks == NULL) goto fail;
+  dst->chunk_capacity = src->chunk_count;
+  while (dst->chunk_count < src->chunk_count) {
+    cbor_item_t* chunk =
+        _cbor_copy_definite_string(src->chunks[dst->chunk_count]);
+    if (chunk == NULL) goto fail;
+    dst->chunks[dst->chunk_count++] = chunk;
   }
   return res;
+
+fail:
+  cbor_decref(&res);
+  return NULL;
 }
 
 // Copy an indefinite byte or text string into a definite one
@@ -260,16 +255,41 @@ static cbor_item_t* _cbor_join_chunks(const cbor_item_t* item) {
   return res;
 }
 
-// Copy an item other than a tag. Arrays and maps are copied without their
-// children.
+// Create an empty array or map with room for exactly the children of \p item
+static cbor_item_t* _cbor_copy_empty_container(const cbor_item_t* item,
+                                               bool make_definite) {
+  const bool is_map = item->type == CBOR_TYPE_MAP;
+  const size_t size = is_map ? cbor_map_size(item) : cbor_array_size(item);
+  if (make_definite || _cbor_container_is_definite(item)) {
+    return is_map ? cbor_new_definite_map(size) : cbor_new_definite_array(size);
+  }
+
+  cbor_item_t* res =
+      is_map ? cbor_new_indefinite_map() : cbor_new_indefinite_array();
+  if (res == NULL || size == 0) return res;
+  res->data = _cbor_alloc_multiple(
+      is_map ? sizeof(struct cbor_pair) : sizeof(cbor_item_t*), size);
+  if (res->data == NULL) {
+    _cbor_free(res);
+    return NULL;
+  }
+  if (is_map) {
+    res->metadata.map_metadata.allocated = size;
+  } else {
+    res->metadata.array_metadata.allocated = size;
+  }
+  return res;
+}
+
+// Copy a single item, without the children of arrays, maps, and tags
 static cbor_item_t* _cbor_copy_node(const cbor_item_t* item,
                                     bool make_definite) {
   CBOR_ASSERT_VALID_TYPE(item->type);
   switch (item->type) {
     case CBOR_TYPE_UINT:
-      return _cbor_copy_int(item, false);
     case CBOR_TYPE_NEGINT:
-      return _cbor_copy_int(item, true);
+    case CBOR_TYPE_FLOAT_CTRL:
+      return _cbor_copy_scalar(item);
     case CBOR_TYPE_BYTESTRING:
     case CBOR_TYPE_STRING: {
       _cbor_dst_metadata type = item->type == CBOR_TYPE_BYTESTRING
@@ -281,116 +301,148 @@ static cbor_item_t* _cbor_copy_node(const cbor_item_t* item,
       return make_definite ? _cbor_join_chunks(item) : _cbor_copy_chunks(item);
     }
     case CBOR_TYPE_ARRAY:
-      return make_definite || _cbor_container_is_definite(item)
-                 ? cbor_new_definite_array(cbor_array_size(item))
-                 : cbor_new_indefinite_array();
     case CBOR_TYPE_MAP:
-      return make_definite || _cbor_container_is_definite(item)
-                 ? cbor_new_definite_map(cbor_map_size(item))
-                 : cbor_new_indefinite_map();
-    case CBOR_TYPE_FLOAT_CTRL:
-      return _cbor_copy_float_ctrl(item);
+      return _cbor_copy_empty_container(item, make_definite);
+    case CBOR_TYPE_TAG:
+      return cbor_new_tag(item->metadata.tag_metadata.value);
     default:  // LCOV_EXCL_START
       _CBOR_UNREACHABLE;
       return NULL;  // LCOV_EXCL_STOP
   }
 }
 
-struct _cbor_copy_frame {
+#if SIZE_MAX < UINTPTR_MAX
+#error "cbor_copy stores pointers in cbor_item_t.refcount, a size_t"
+#endif
+
+// An array or map being copied
+struct _cbor_copy_cursor {
   const cbor_item_t* src;
   cbor_item_t* dst;
-  // Next child of src to copy
+  bool is_map;
+  // Index of the next child to copy, and the number of children. A map has two
+  // per pair, see _cbor_container_child
   size_t idx;
+  size_t child_count;
 };
 
-// Copies the tree top-down, attaching every new item to its parent right away.
-// A failed copy is thus always a valid tree that is freed through its root.
+static inline struct _cbor_copy_cursor _cbor_copy_start(const cbor_item_t* src,
+                                                        cbor_item_t* dst) {
+  return (struct _cbor_copy_cursor){
+      .src = src,
+      .dst = dst,
+      .is_map = src->type == CBOR_TYPE_MAP,
+      .idx = 0,
+      .child_count = _cbor_container_child_count(src)};
+}
+
+// Slot in the copy for the child at `idx`
+static inline cbor_item_t** _cbor_copy_slot(const struct _cbor_copy_cursor* c) {
+  if (!c->is_map) return &((cbor_item_t**)c->dst->data)[c->idx];
+  struct cbor_pair* pair = &((struct cbor_pair*)c->dst->data)[c->idx / 2];
+  return c->idx % 2 == 0 ? &pair->key : &pair->value;
+}
+
+// Append the next child to the copy, which takes over the only reference to it
+static inline void _cbor_copy_attach(struct _cbor_copy_cursor* c,
+                                     cbor_item_t* child) {
+  *_cbor_copy_slot(c) = child;
+  c->idx++;
+  if (!c->is_map) {
+    c->dst->metadata.array_metadata.end_ptr++;
+  } else if (c->idx % 2 == 1) {
+    *_cbor_copy_slot(c) = NULL;  // The value is yet to be copied
+    c->dst->metadata.map_metadata.end_ptr++;
+  }
+}
+
+// Suspend a container that has children left to copy, in order to copy a nested
+// one first. The state is stored in the unfinished copy, as nothing else can
+// refer to it yet: `refcount` holds the source, `allocated` the index, and the
+// slot for the next child the previously suspended container.
+static inline void _cbor_copy_suspend(const struct _cbor_copy_cursor* c,
+                                      cbor_item_t** suspended) {
+  CBOR_ASSERT(c->idx < c->child_count);
+  *_cbor_copy_slot(c) = *suspended;
+  c->dst->refcount = (size_t)(uintptr_t)c->src;
+  if (c->is_map) {
+    c->dst->metadata.map_metadata.allocated = c->idx;
+  } else {
+    c->dst->metadata.array_metadata.allocated = c->idx;
+  }
+  *suspended = c->dst;
+}
+
+// Continue with the most recently suspended container, and make it valid again
+static inline struct _cbor_copy_cursor _cbor_copy_resume(
+    cbor_item_t** suspended) {
+  cbor_item_t* dst = *suspended;
+  struct _cbor_copy_cursor c =
+      _cbor_copy_start((const cbor_item_t*)(uintptr_t)dst->refcount, dst);
+  dst->refcount = 1;
+  if (c.is_map) {
+    c.idx = dst->metadata.map_metadata.allocated;
+    dst->metadata.map_metadata.allocated = c.child_count / 2;
+  } else {
+    c.idx = dst->metadata.array_metadata.allocated;
+    dst->metadata.array_metadata.allocated = c.child_count;
+  }
+  cbor_item_t** slot = _cbor_copy_slot(&c);
+  *suspended = *slot;
+  *slot = NULL;
+  return c;
+}
+
+// Copies the tree top-down in O(1) native stack space, and allocates nothing
+// but the copy. Every new item is attached to its parent right away, so a
+// failed copy is freed through its root.
 static cbor_item_t* _cbor_copy_iter(const cbor_item_t* item,
                                     bool make_definite) {
-  // Containers with children left to copy after the current one
-  struct _cbor_copy_frame inline_frames[_CBOR_WALKER_INLINE_STACK_SIZE];
-  struct _cbor_copy_frame* frames = inline_frames;
-  size_t capacity = _CBOR_WALKER_INLINE_STACK_SIZE;
-  size_t depth = 0;
-  // The container being copied
-  struct _cbor_copy_frame top = {.src = NULL, .dst = NULL, .idx = 0};
-  size_t child_count = 0;
-  bool is_map = false;
-
+  cbor_item_t* suspended = NULL;
+  struct _cbor_copy_cursor top = {.src = NULL, .dst = NULL};
   cbor_item_t* root = NULL;
   // Innermost tag copied so far, if its tagged item is copied next
   cbor_item_t* tag = NULL;
   const cbor_item_t* cur = item;
 
   for (;;) {
-    const bool cur_is_tag = cur->type == CBOR_TYPE_TAG;
-    cbor_item_t* copy = cur_is_tag
-                            ? cbor_new_tag(cur->metadata.tag_metadata.value)
-                            : _cbor_copy_node(cur, make_definite);
-    if (copy == NULL) goto fail;
+    cbor_item_t* copy = _cbor_copy_node(cur, make_definite);
+    if (copy == NULL) break;
 
     if (root == NULL) {
       root = copy;
+    } else if (tag != NULL) {
+      tag->metadata.tag_metadata.tagged_item = copy;
     } else {
-      bool attached = true;
-      if (tag != NULL) {
-        cbor_tag_set_item(tag, copy);
-      } else if (!is_map) {
-        attached = cbor_array_push(top.dst, copy);
-      } else if (top.idx % 2 == 1) {
-        // top.idx is already past the current child: this is a key
-        attached = _cbor_map_add_key(top.dst, copy);
-      } else {
-        attached = _cbor_map_add_value(top.dst, copy);
-      }
-      if (!attached) {
-        cbor_decref(&copy);
-        goto fail;
-      }
-      copy->refcount--;  // Its parent holds the only reference now
+      _cbor_copy_attach(&top, copy);
     }
 
     tag = NULL;
-    if (cur_is_tag) {
-      cur = cur->metadata.tag_metadata.tagged_item;
-      if (cur != NULL) {
+    if (cur->type == CBOR_TYPE_TAG) {
+      const cbor_item_t* tagged_item = cur->metadata.tag_metadata.tagged_item;
+      if (tagged_item != NULL) {
         tag = copy;
+        cur = tagged_item;
         continue;
       }
     } else if (_cbor_is_container(cur) &&
                _cbor_container_child_count(cur) > 0) {
       // Nothing to come back to after the last child
-      if (top.idx < child_count) {
-        if (depth == capacity) {
-          struct _cbor_copy_frame* grown = _cbor_grow_inline_stack(
-              frames, inline_frames, sizeof(struct _cbor_copy_frame), depth,
-              &capacity);
-          if (grown == NULL) goto fail;
-          frames = grown;
-        }
-        frames[depth++] = top;
-      }
-      top = (struct _cbor_copy_frame){.src = cur, .dst = copy, .idx = 0};
-      child_count = _cbor_container_child_count(cur);
-      is_map = cur->type == CBOR_TYPE_MAP;
+      if (top.idx < top.child_count) _cbor_copy_suspend(&top, &suspended);
+      top = _cbor_copy_start(cur, copy);
     }
 
-    if (top.idx == child_count) {
-      if (depth == 0) goto done;
-      // Only containers with children left are pushed
-      top = frames[--depth];
-      child_count = _cbor_container_child_count(top.src);
-      is_map = top.src->type == CBOR_TYPE_MAP;
+    if (top.idx == top.child_count) {
+      if (suspended == NULL) return root;
+      top = _cbor_copy_resume(&suspended);
     }
-    cur = _cbor_container_child(top.src, is_map, top.idx++);
+    cur = _cbor_container_child(top.src, top.is_map, top.idx);
   }
 
-fail:
+  while (suspended != NULL) {
+    (void)_cbor_copy_resume(&suspended);
+  }
   if (root != NULL) cbor_decref(&root);  // Sets root to NULL
-done:
-  if (frames != inline_frames) {
-    _cbor_free(frames);
-  }
   return root;
 }
 

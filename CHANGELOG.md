@@ -7,6 +7,7 @@ Next
 
 - Make `cbor_copy`, `cbor_copy_definite`, `cbor_serialize*`, `cbor_serialized_size`, `cbor_structurally_equal`, and `cbor_describe` iterative, so that deeply nested items no longer overflow small native stacks (reported by [ApexBound-tech](https://github.com/ApexBound-tech) in [#506](https://github.com/PJK/libcbor/issues/506))
   - `cbor_serialize*`, `cbor_serialized_size`, `cbor_structurally_equal`, and `cbor_describe` now allocate a temporary buffer for deeply nested items. If that fails, they fall back to recursion, which uses less stack than before but still grows with the depth
+- Speed up `cbor_copy` and `cbor_copy_definite`, especially for text strings
 
 0.15.2 (2026-12-19)
 ---------------------

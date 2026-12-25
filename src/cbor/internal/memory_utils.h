@@ -56,8 +56,8 @@ void* _cbor_realloc_multiple(void* pointer, size_t item_size,
 
 /** Internal tuning constant (not public API): number of traversal frames kept
  * on the native C stack before spilling to the heap in iterative tree walkers
- * (`cbor_copy*`, `cbor_serialize*`, `cbor_serialized_size`,
- * `cbor_structurally_equal`, and `cbor_describe`).
+ * (`cbor_serialize*`, `cbor_serialized_size`, `cbor_structurally_equal`, and
+ * `cbor_describe`).
  *
  * Higher values are more efficient for deeply nested structures (fewer heap
  * spills and shallower OOM-fallback recursion) at the cost of a larger per-call
@@ -65,7 +65,7 @@ void* _cbor_realloc_multiple(void* pointer, size_t item_size,
  * `-D_CBOR_WALKER_INLINE_STACK_SIZE=N` outside CMake).
  */
 #ifndef _CBOR_WALKER_INLINE_STACK_SIZE
-#define _CBOR_WALKER_INLINE_STACK_SIZE 16
+#define _CBOR_WALKER_INLINE_STACK_SIZE 8
 #endif
 // Large buffers on the native stack would defeat the purpose of the walkers
 #if _CBOR_WALKER_INLINE_STACK_SIZE < 1 || _CBOR_WALKER_INLINE_STACK_SIZE > 256

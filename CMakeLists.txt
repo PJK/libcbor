@@ -36,7 +36,7 @@ set(CBOR_MAX_UNCHECKED_DECLARED_SIZE
   CACHE STRING "Largest array or map size that cbor_load preallocates without checking the input")
 # Internal tuning option (not part of the public API or <cbor/configuration.h>)
 set(CBOR_WALKER_INLINE_STACK_SIZE
-  "16"
+  8
   CACHE STRING "Inline stack frames in iterative tree walkers (internal, not public API)")
 if(NOT CBOR_WALKER_INLINE_STACK_SIZE MATCHES "^[1-9][0-9]*$"
    OR CBOR_WALKER_INLINE_STACK_SIZE GREATER 256)

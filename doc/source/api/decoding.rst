@@ -170,17 +170,17 @@ libcbor's decoders as designed.
 
    ``cbor_load`` bounds container and tag nesting depth to ``CBOR_MAX_STACK_SIZE``
    (``2048`` by default; configurable at build time — see :doc:`/getting_started`),
-   returning ``CBOR_ERR_MEMERROR`` if an input exceeds the limit. Both
-   :func:`cbor_load` and :func:`cbor_decref` operate iteratively in constant
-   native stack space without heap traversal stacks, and the remaining
-   tree-walking routines — :func:`cbor_serialize`, :func:`cbor_serialized_size`,
-   :func:`cbor_copy`, :func:`cbor_copy_definite`,
+   returning ``CBOR_ERR_MEMERROR`` if an input exceeds the limit.
+   :func:`cbor_load`, :func:`cbor_decref`, :func:`cbor_copy`, and
+   :func:`cbor_copy_definite` operate iteratively in constant native stack space
+   without heap traversal stacks. The remaining tree-walking routines —
+   :func:`cbor_serialize`, :func:`cbor_serialized_size`,
    :func:`cbor_structurally_equal`, and ``cbor_describe`` — also walk trees
    iteratively, using a small inline stack buffer that spills to the heap when
-   needed. If that allocation fails, the copying routines return ``NULL``; the
-   others fall back to recursion and use native stack space proportional to the
-   tree's depth (tens of kilobytes at 2048 levels). Keep this in mind when
-   combining a capping allocator with small thread stacks.
+   needed. If that allocation fails, they fall back to recursion and use native
+   stack space proportional to the tree's depth (tens of kilobytes at 2048
+   levels). Keep this in mind when combining a capping allocator with small
+   thread stacks.
 
    Recursive client code traversing decoded trees still uses native
    call-stack frames proportional to the tree's depth; applications with

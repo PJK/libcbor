@@ -670,6 +670,71 @@ static void test_negint64_alloc_failure(void** _state _CBOR_UNUSED) {
   cbor_decref(&item);
 }
 
+// The copy stores its traversal state in unfinished arrays and maps
+static void assert_no_traversal_state(cbor_item_t* it) {
+  assert_size_equal(cbor_refcount(it), 1);
+  if (cbor_isa_array(it)) {
+    assert_size_equal(cbor_array_allocated(it), cbor_array_size(it));
+    for (size_t i = 0; i < cbor_array_size(it); i++) {
+      assert_no_traversal_state(cbor_array_handle(it)[i]);
+    }
+  } else if (cbor_isa_map(it)) {
+    assert_size_equal(cbor_map_allocated(it), cbor_map_size(it));
+    for (size_t i = 0; i < cbor_map_size(it); i++) {
+      assert_no_traversal_state(cbor_map_handle(it)[i].key);
+      assert_no_traversal_state(cbor_map_handle(it)[i].value);
+    }
+  } else if (cbor_isa_tag(it)) {
+    assert_no_traversal_state(it->metadata.tag_metadata.tagged_item);
+  }
+}
+
+static void test_no_traversal_state_in_copy(void** _state _CBOR_UNUSED) {
+  // Nested containers as first, middle, and last children, keys, and values,
+  // both definite and indefinite, some of them tagged or empty
+  unsigned char data[] = {
+      0x9F, 0x83, 0x81, 0x01, 0xC1, 0x82, 0x02, 0x80, 0x03,        // Array
+      0xA2, 0x82, 0x04, 0x05, 0x9F, 0x06, 0xFF, 0xA0, 0x81, 0x07,  // Map
+      0xBF, 0xC2, 0xBF, 0x08, 0x81, 0x09, 0xFF, 0x0A, 0xBF, 0xFF,
+      0x81, 0x9F, 0xFF, 0xFF,  // Indefinite map
+      0x0B, 0xFF};
+  struct cbor_load_result load_result;
+  item = cbor_load(data, sizeof(data), &load_result);
+  assert_non_null(item);
+  assert_size_equal(load_result.read, sizeof(data));
+
+  cbor_item_t* (*copy_functions[])(cbor_item_t*) = {cbor_copy,
+                                                    cbor_copy_definite};
+  for (size_t i = 0; i < 2; i++) {
+    copy = copy_functions[i](item);
+    assert_non_null(copy);
+    assert_true(cbor_structurally_equal(item, copy) == (i == 0));
+    assert_no_traversal_state(copy);
+    cbor_decref(&copy);
+  }
+
+  copy = cbor_copy(item);
+  assert_non_null(copy);
+  assert_true(cbor_array_push(copy, cbor_move(cbor_build_uint8(1))));
+  assert_size_equal(cbor_array_size(copy), cbor_array_size(item) + 1);
+  cbor_decref(&copy);
+  cbor_decref(&item);
+}
+
+static void test_string_codepoint_count(void** _state _CBOR_UNUSED) {
+  const char* strings[] = {"", "abc", "\xC5\x99\xC3\xA1", "\xFF"};
+  for (size_t i = 0; i < 4; i++) {
+    item = cbor_build_string(strings[i]);
+    copy = cbor_copy(item);
+    assert_non_null(copy);
+    assert_size_equal(cbor_string_length(copy), cbor_string_length(item));
+    assert_size_equal(cbor_string_codepoint_count(copy),
+                      cbor_string_codepoint_count(item));
+    cbor_decref(&copy);
+    cbor_decref(&item);
+  }
+}
+
 static void test_bytestring_alloc_failure(void** _state _CBOR_UNUSED) {
   item = cbor_new_indefinite_bytestring();
   assert_true(cbor_bytestring_add_chunk(
@@ -687,20 +752,23 @@ static void test_bytestring_chunk_alloc_failure(void** _state _CBOR_UNUSED) {
       item, cbor_move(cbor_build_bytestring((cbor_data) "abc", 3))));
 
   WITH_MOCK_MALLOC({ assert_null(cbor_copy(item)); }, 2, MALLOC, MALLOC_FAIL);
+  WITH_MOCK_MALLOC({ assert_null(cbor_copy(item)); }, 3, MALLOC, MALLOC,
+                   MALLOC_FAIL);
   assert_size_equal(cbor_refcount(item), 1);
 
   cbor_decref(&item);
 }
 
-static void test_bytestring_chunk_append_failure(void** _state _CBOR_UNUSED) {
+static void test_bytestring_chunk_data_alloc_failure(
+    void** _state _CBOR_UNUSED) {
   item = cbor_new_indefinite_bytestring();
   assert_true(cbor_bytestring_add_chunk(
       item, cbor_move(cbor_build_bytestring((cbor_data) "abc", 3))));
 
   WITH_MOCK_MALLOC({ assert_null(cbor_copy(item)); }, 5,
-                   // New indef string, cbor_indefinite_string_data, chunk item,
-                   // chunk data, extend cbor_indefinite_string_data.chunks
-                   MALLOC, MALLOC, MALLOC, MALLOC, REALLOC_FAIL);
+                   // New indef string, cbor_indefinite_string_data,
+                   // cbor_indefinite_string_data.chunks, chunk item, chunk data
+                   MALLOC, MALLOC, MALLOC, MALLOC, MALLOC_FAIL);
   assert_size_equal(cbor_refcount(item), 1);
 
   cbor_decref(&item);
@@ -715,10 +783,10 @@ static void test_bytestring_second_chunk_alloc_failure(
       item, cbor_move(cbor_build_bytestring((cbor_data) "def", 3))));
 
   WITH_MOCK_MALLOC({ assert_null(cbor_copy(item)); }, 6,
-                   // New indef string, cbor_indefinite_string_data, chunk item,
-                   // chunk data, extend cbor_indefinite_string_data.chunks,
+                   // New indef string, cbor_indefinite_string_data,
+                   // cbor_indefinite_string_data.chunks, chunk item, chunk data,
                    // second chunk item
-                   MALLOC, MALLOC, MALLOC, MALLOC, REALLOC, MALLOC_FAIL);
+                   MALLOC, MALLOC, MALLOC, MALLOC, MALLOC, MALLOC_FAIL);
   assert_size_equal(cbor_refcount(item), 1);
 
   cbor_decref(&item);
@@ -739,19 +807,21 @@ static void test_string_chunk_alloc_failure(void** _state _CBOR_UNUSED) {
   assert_true(cbor_string_add_chunk(item, cbor_move(cbor_build_string("abc"))));
 
   WITH_MOCK_MALLOC({ assert_null(cbor_copy(item)); }, 2, MALLOC, MALLOC_FAIL);
+  WITH_MOCK_MALLOC({ assert_null(cbor_copy(item)); }, 3, MALLOC, MALLOC,
+                   MALLOC_FAIL);
   assert_size_equal(cbor_refcount(item), 1);
 
   cbor_decref(&item);
 }
 
-static void test_string_chunk_append_failure(void** _state _CBOR_UNUSED) {
+static void test_string_chunk_data_alloc_failure(void** _state _CBOR_UNUSED) {
   item = cbor_new_indefinite_string();
   assert_true(cbor_string_add_chunk(item, cbor_move(cbor_build_string("abc"))));
 
   WITH_MOCK_MALLOC({ assert_null(cbor_copy(item)); }, 5,
-                   // New indef string, cbor_indefinite_string_data, chunk item,
-                   // chunk data, extend cbor_indefinite_string_data.chunks
-                   MALLOC, MALLOC, MALLOC, MALLOC, REALLOC_FAIL);
+                   // New indef string, cbor_indefinite_string_data,
+                   // cbor_indefinite_string_data.chunks, chunk item, chunk data
+                   MALLOC, MALLOC, MALLOC, MALLOC, MALLOC_FAIL);
   assert_size_equal(cbor_refcount(item), 1);
 
   cbor_decref(&item);
@@ -763,10 +833,10 @@ static void test_string_second_chunk_alloc_failure(void** _state _CBOR_UNUSED) {
   assert_true(cbor_string_add_chunk(item, cbor_move(cbor_build_string("def"))));
 
   WITH_MOCK_MALLOC({ assert_null(cbor_copy(item)); }, 6,
-                   // New indef string, cbor_indefinite_string_data, chunk item,
-                   // chunk data, extend cbor_indefinite_string_data.chunks,
+                   // New indef string, cbor_indefinite_string_data,
+                   // cbor_indefinite_string_data.chunks, chunk item, chunk data,
                    // second chunk item
-                   MALLOC, MALLOC, MALLOC, MALLOC, REALLOC, MALLOC_FAIL);
+                   MALLOC, MALLOC, MALLOC, MALLOC, MALLOC, MALLOC_FAIL);
   assert_size_equal(cbor_refcount(item), 1);
 
   cbor_decref(&item);
@@ -782,12 +852,12 @@ static void test_array_alloc_failure(void** _state _CBOR_UNUSED) {
   cbor_decref(&item);
 }
 
-static void test_array_item_alloc_failure(void** _state _CBOR_UNUSED) {
+static void test_array_data_alloc_failure(void** _state _CBOR_UNUSED) {
   item = cbor_new_indefinite_array();
   assert_true(cbor_array_push(item, cbor_move(cbor_build_uint8(42))));
 
   WITH_MOCK_MALLOC({ assert_null(cbor_copy(item)); }, 2,
-                   // New array, item copy
+                   // New array, array data
                    MALLOC, MALLOC_FAIL);
 
   assert_size_equal(cbor_refcount(item), 1);
@@ -795,13 +865,13 @@ static void test_array_item_alloc_failure(void** _state _CBOR_UNUSED) {
   cbor_decref(&item);
 }
 
-static void test_array_push_failure(void** _state _CBOR_UNUSED) {
+static void test_array_item_alloc_failure(void** _state _CBOR_UNUSED) {
   item = cbor_new_indefinite_array();
   assert_true(cbor_array_push(item, cbor_move(cbor_build_uint8(42))));
 
   WITH_MOCK_MALLOC({ assert_null(cbor_copy(item)); }, 3,
-                   // New array, item copy, array reallocation
-                   MALLOC, MALLOC, REALLOC_FAIL);
+                   // New array, array data, item copy
+                   MALLOC, MALLOC, MALLOC_FAIL);
 
   assert_size_equal(cbor_refcount(item), 1);
 
@@ -814,8 +884,8 @@ static void test_array_second_item_alloc_failure(void** _state _CBOR_UNUSED) {
   assert_true(cbor_array_push(item, cbor_move(cbor_build_uint8(43))));
 
   WITH_MOCK_MALLOC({ assert_null(cbor_copy(item)); }, 4,
-                   // New array, item copy, array reallocation, second item copy
-                   MALLOC, MALLOC, REALLOC, MALLOC_FAIL);
+                   // New array, array data, item copy, second item copy
+                   MALLOC, MALLOC, MALLOC, MALLOC_FAIL);
 
   assert_size_equal(cbor_refcount(item), 1);
 
@@ -834,14 +904,14 @@ static void test_map_alloc_failure(void** _state _CBOR_UNUSED) {
   cbor_decref(&item);
 }
 
-static void test_map_key_alloc_failure(void** _state _CBOR_UNUSED) {
+static void test_map_data_alloc_failure(void** _state _CBOR_UNUSED) {
   item = cbor_new_indefinite_map();
   assert_true(
       cbor_map_add(item, (struct cbor_pair){cbor_move(cbor_build_uint8(42)),
                                             cbor_move(cbor_build_bool(true))}));
 
   WITH_MOCK_MALLOC({ assert_null(cbor_copy(item)); }, 2,
-                   // New map, key copy
+                   // New map, map data
                    MALLOC, MALLOC_FAIL);
   assert_size_equal(cbor_refcount(item), 1);
 
@@ -855,22 +925,22 @@ static void test_map_value_alloc_failure(void** _state _CBOR_UNUSED) {
                                             cbor_move(cbor_build_bool(true))}));
 
   WITH_MOCK_MALLOC({ assert_null(cbor_copy(item)); }, 4,
-                   // New map, key copy, add key, value copy
-                   MALLOC, MALLOC, REALLOC, MALLOC_FAIL);
+                   // New map, map data, key copy, value copy
+                   MALLOC, MALLOC, MALLOC, MALLOC_FAIL);
   assert_size_equal(cbor_refcount(item), 1);
 
   cbor_decref(&item);
 }
 
-static void test_map_add_failure(void** _state _CBOR_UNUSED) {
+static void test_map_key_alloc_failure(void** _state _CBOR_UNUSED) {
   item = cbor_new_indefinite_map();
   assert_true(
       cbor_map_add(item, (struct cbor_pair){cbor_move(cbor_build_uint8(42)),
                                             cbor_move(cbor_build_bool(true))}));
 
   WITH_MOCK_MALLOC({ assert_null(cbor_copy(item)); }, 3,
-                   // New map, key copy, add key
-                   MALLOC, MALLOC, REALLOC_FAIL);
+                   // New map, map data, key copy
+                   MALLOC, MALLOC, MALLOC_FAIL);
   assert_size_equal(cbor_refcount(item), 1);
 
   cbor_decref(&item);
@@ -886,8 +956,8 @@ static void test_map_second_key_failure(void** _state _CBOR_UNUSED) {
                                cbor_move(cbor_build_bool(false))}));
 
   WITH_MOCK_MALLOC({ assert_null(cbor_copy(item)); }, 5,
-                   // New map, key copy, add key, value copy, second key copy
-                   MALLOC, MALLOC, REALLOC, MALLOC, MALLOC_FAIL);
+                   // New map, map data, key copy, value copy, second key copy
+                   MALLOC, MALLOC, MALLOC, MALLOC, MALLOC_FAIL);
   assert_size_equal(cbor_refcount(item), 1);
 
   cbor_decref(&item);
@@ -966,22 +1036,24 @@ int main(void) {
       cmocka_unit_test(test_negint16_alloc_failure),
       cmocka_unit_test(test_negint32_alloc_failure),
       cmocka_unit_test(test_negint64_alloc_failure),
+      cmocka_unit_test(test_no_traversal_state_in_copy),
+      cmocka_unit_test(test_string_codepoint_count),
       cmocka_unit_test(test_bytestring_alloc_failure),
       cmocka_unit_test(test_bytestring_chunk_alloc_failure),
-      cmocka_unit_test(test_bytestring_chunk_append_failure),
+      cmocka_unit_test(test_bytestring_chunk_data_alloc_failure),
       cmocka_unit_test(test_bytestring_second_chunk_alloc_failure),
       cmocka_unit_test(test_string_alloc_failure),
       cmocka_unit_test(test_string_chunk_alloc_failure),
-      cmocka_unit_test(test_string_chunk_append_failure),
+      cmocka_unit_test(test_string_chunk_data_alloc_failure),
       cmocka_unit_test(test_string_second_chunk_alloc_failure),
       cmocka_unit_test(test_array_alloc_failure),
+      cmocka_unit_test(test_array_data_alloc_failure),
       cmocka_unit_test(test_array_item_alloc_failure),
-      cmocka_unit_test(test_array_push_failure),
       cmocka_unit_test(test_array_second_item_alloc_failure),
       cmocka_unit_test(test_map_alloc_failure),
-      cmocka_unit_test(test_map_key_alloc_failure),
+      cmocka_unit_test(test_map_data_alloc_failure),
       cmocka_unit_test(test_map_value_alloc_failure),
-      cmocka_unit_test(test_map_add_failure),
+      cmocka_unit_test(test_map_key_alloc_failure),
       cmocka_unit_test(test_map_second_key_failure),
       cmocka_unit_test(test_empty_tag_alloc_failure),
       cmocka_unit_test(test_nested_empty_tag_alloc_failure),

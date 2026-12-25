@@ -706,9 +706,7 @@ static void test_deep_walkers_programmatic_mixed(void** _state _CBOR_UNUSED) {
 // Exercises the chunked-recursive OOM fallback in cbor_structurally_equal,
 // cbor_serialized_size, cbor_serialize, and cbor_describe when heap spillover
 // fails past the inline stack capacity.
-static void test_deep_walkers_oom_fallback(void** _state _CBOR_UNUSED) {
-  // Exceeds the inline stack by > 3x so chunked recursion runs multiple levels.
-  const size_t depth = _CBOR_WALKER_INLINE_STACK_SIZE * 4;
+static void check_deep_walkers_oom_fallback(size_t depth) {
   cbor_item_t* tree = build_deep_mixed_tree(depth, 10);
   cbor_item_t* copy = cbor_copy(tree);
   cbor_item_t* diff = build_deep_mixed_tree(depth, 11);
@@ -807,6 +805,14 @@ static void test_deep_walkers_oom_fallback(void** _state _CBOR_UNUSED) {
   cbor_decref(&tree);
 }
 
+static void test_deep_walkers_oom_fallback(void** _state _CBOR_UNUSED) {
+  // Exceeds the inline stack by > 3x so chunked recursion runs multiple levels.
+  // The mixed trees repeat every 5 levels: fall back at each kind of container.
+  for (size_t i = 0; i < 5; i++) {
+    check_deep_walkers_oom_fallback(_CBOR_WALKER_INLINE_STACK_SIZE * 4 + i);
+  }
+}
+
 // Fails every allocation of a deep copy in turn, and checks that the first copy
 // that succeeds is correct.
 static void check_copy_alloc_failures(cbor_item_t* tree, size_t max_allocs,
@@ -833,9 +839,8 @@ static void check_copy_alloc_failures(cbor_item_t* tree, size_t max_allocs,
 }
 
 static void test_deep_copy_alloc_failures(void** _state _CBOR_UNUSED) {
-  // 4 of every 5 levels push a frame, so this outgrows the inline stack and
-  // then the first heap buffer, at a growth factor of 2.
-  const size_t depth = _CBOR_WALKER_INLINE_STACK_SIZE * 3 + 10;
+  // 4 of every 5 levels have a sibling left to copy
+  const size_t depth = 60;
   cbor_item_t* tree = build_deep_mixed_tree(depth, 5);
   check_copy_alloc_failures(tree, depth * 8, cbor_copy);
   check_copy_alloc_failures(tree, depth * 8, cbor_copy_definite);
