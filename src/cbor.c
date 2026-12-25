@@ -524,10 +524,7 @@ static int _pow(int b, int ex) {
 }
 
 static inline int _cbor_add_indent(int indent, int delta) {
-  if (indent > INT_MAX - delta) {
-    return INT_MAX;
-  }
-  return indent + delta;
+  return indent > INT_MAX - delta ? INT_MAX : indent + delta;
 }
 
 static void _cbor_type_marquee(FILE* out, const char* label, int indent) {

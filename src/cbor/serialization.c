@@ -52,7 +52,13 @@ static inline const cbor_item_t* _cbor_ser_container_child(
   return ((cbor_item_t* const*)container->data)[idx];
 }
 
-static bool _cbor_leaf_serialized_size(const cbor_item_t* item, size_t* total) {
+static inline size_t _cbor_definite_payload_size(size_t length) {
+  size_t header = _cbor_encoded_header_size(length);
+  if (length == 0) return header;
+  return _cbor_safe_signaling_add(header, length);
+}
+
+static size_t _cbor_leaf_serialized_size(const cbor_item_t* item) {
   switch (item->type) {
     case CBOR_TYPE_UINT:
     case CBOR_TYPE_NEGINT:
@@ -60,92 +66,69 @@ static bool _cbor_leaf_serialized_size(const cbor_item_t* item, size_t* total) {
                   cbor_int_get_width(item) <= CBOR_INT_64);
       switch (item->metadata.int_metadata.width) {
         case CBOR_INT_8:
-          return _cbor_add_serialized_size(
-              total, cbor_get_uint8(item) <= kMaxEmbeddedInt ? 1 : 2);
+          return cbor_get_uint8(item) <= kMaxEmbeddedInt ? 1 : 2;
         case CBOR_INT_16:
-          return _cbor_add_serialized_size(total, 3);
+          return 3;
         case CBOR_INT_32:
-          return _cbor_add_serialized_size(total, 5);
+          return 5;
         case CBOR_INT_64:
-          return _cbor_add_serialized_size(total, 9);
+          return 9;
         default:  // LCOV_EXCL_START
           _CBOR_UNREACHABLE;
-          *total = 0;
-          return false;  // LCOV_EXCL_STOP
+          return 0;  // LCOV_EXCL_STOP
       }
     case CBOR_TYPE_BYTESTRING: {
       if (item->metadata.bytestring_metadata.type == _CBOR_METADATA_DEFINITE) {
-        size_t len = item->metadata.bytestring_metadata.length;
-        if (!_cbor_add_serialized_size(total, _cbor_encoded_header_size(len))) {
-          return false;
-        }
-        return len == 0 || _cbor_add_serialized_size(total, len);
+        return _cbor_definite_payload_size(
+            item->metadata.bytestring_metadata.length);
       }
-      if (!_cbor_add_serialized_size(total, 2)) {
-        return false;
-      }
+      size_t size = 2;
       const struct cbor_indefinite_string_data* data =
           (const struct cbor_indefinite_string_data*)item->data;
       for (size_t i = 0; i < data->chunk_count; i++) {
         CBOR_ASSERT(cbor_bytestring_is_definite(data->chunks[i]));
-        size_t len = data->chunks[i]->metadata.bytestring_metadata.length;
-        if (!_cbor_add_serialized_size(total, _cbor_encoded_header_size(len))) {
-          return false;
-        }
-        if (len > 0 && !_cbor_add_serialized_size(total, len)) {
-          return false;
-        }
+        size = _cbor_safe_signaling_add(
+            size, _cbor_definite_payload_size(
+                      data->chunks[i]->metadata.bytestring_metadata.length));
       }
-      return true;
+      return size;
     }
     case CBOR_TYPE_STRING: {
       if (item->metadata.string_metadata.type == _CBOR_METADATA_DEFINITE) {
-        size_t len = item->metadata.string_metadata.length;
-        if (!_cbor_add_serialized_size(total, _cbor_encoded_header_size(len))) {
-          return false;
-        }
-        return len == 0 || _cbor_add_serialized_size(total, len);
+        return _cbor_definite_payload_size(
+            item->metadata.string_metadata.length);
       }
-      if (!_cbor_add_serialized_size(total, 2)) {
-        return false;
-      }
+      size_t size = 2;
       const struct cbor_indefinite_string_data* data =
           (const struct cbor_indefinite_string_data*)item->data;
       for (size_t i = 0; i < data->chunk_count; i++) {
         CBOR_ASSERT(cbor_string_is_definite(data->chunks[i]));
-        size_t len = data->chunks[i]->metadata.string_metadata.length;
-        if (!_cbor_add_serialized_size(total, _cbor_encoded_header_size(len))) {
-          return false;
-        }
-        if (len > 0 && !_cbor_add_serialized_size(total, len)) {
-          return false;
-        }
+        size = _cbor_safe_signaling_add(
+            size, _cbor_definite_payload_size(
+                      data->chunks[i]->metadata.string_metadata.length));
       }
-      return true;
+      return size;
     }
     case CBOR_TYPE_FLOAT_CTRL:
       CBOR_ASSERT(cbor_float_get_width(item) >= CBOR_FLOAT_0 &&
                   cbor_float_get_width(item) <= CBOR_FLOAT_64);
       switch (item->metadata.float_ctrl_metadata.width) {
         case CBOR_FLOAT_0:
-          return _cbor_add_serialized_size(
-              total, _cbor_encoded_header_size(
-                         item->metadata.float_ctrl_metadata.ctrl));
+          return _cbor_encoded_header_size(
+              item->metadata.float_ctrl_metadata.ctrl);
         case CBOR_FLOAT_16:
-          return _cbor_add_serialized_size(total, 3);
+          return 3;
         case CBOR_FLOAT_32:
-          return _cbor_add_serialized_size(total, 5);
+          return 5;
         case CBOR_FLOAT_64:
-          return _cbor_add_serialized_size(total, 9);
+          return 9;
         default:  // LCOV_EXCL_START
           _CBOR_UNREACHABLE;
-          *total = 0;
-          return false;  // LCOV_EXCL_STOP
+          return 0;  // LCOV_EXCL_STOP
       }
     default:  // LCOV_EXCL_START
       _CBOR_UNREACHABLE;
-      *total = 0;
-      return false;  // LCOV_EXCL_STOP
+      return 0;  // LCOV_EXCL_STOP
   }
 }
 
@@ -160,9 +143,7 @@ size_t cbor_serialized_size(const cbor_item_t* item) {
 
   if (item->type != CBOR_TYPE_ARRAY && item->type != CBOR_TYPE_MAP &&
       item->type != CBOR_TYPE_TAG) {
-    size_t total = 0;
-    (void)_cbor_leaf_serialized_size(item, &total);
-    return total;
+    return _cbor_leaf_serialized_size(item);
   }
 
   struct _cbor_size_frame inline_frames[_CBOR_WALKER_INLINE_STACK_SIZE];
@@ -235,7 +216,7 @@ size_t cbor_serialized_size(const cbor_item_t* item) {
         continue;
       }
     } else {
-      if (!_cbor_leaf_serialized_size(cur, &total)) {
+      if (!_cbor_add_serialized_size(&total, _cbor_leaf_serialized_size(cur))) {
         goto done;
       }
     }

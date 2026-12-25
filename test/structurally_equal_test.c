@@ -555,6 +555,32 @@ static void test_tag_one_null_item(void** state _CBOR_UNUSED) {
   cbor_decref(&b);
 }
 
+static void test_string_indefinite_equal(void** state _CBOR_UNUSED) {
+  cbor_item_t* a = cbor_new_indefinite_string();
+  assert_true(cbor_string_add_chunk(a, cbor_move(cbor_build_string("he"))));
+  assert_true(cbor_string_add_chunk(a, cbor_move(cbor_build_string("llo"))));
+
+  cbor_item_t* b = cbor_new_indefinite_string();
+  assert_true(cbor_string_add_chunk(b, cbor_move(cbor_build_string("he"))));
+  assert_true(cbor_string_add_chunk(b, cbor_move(cbor_build_string("llo"))));
+
+  assert_true(cbor_structurally_equal(a, b));
+  cbor_decref(&a);
+  cbor_decref(&b);
+}
+
+static void test_array_element_different_type(void** state _CBOR_UNUSED) {
+  cbor_item_t* a = cbor_new_definite_array(1);
+  assert_true(cbor_array_push(a, cbor_move(cbor_build_uint8(1))));
+
+  cbor_item_t* b = cbor_new_definite_array(1);
+  assert_true(cbor_array_push(b, cbor_move(cbor_build_string("1"))));
+
+  assert_false(cbor_structurally_equal(a, b));
+  cbor_decref(&a);
+  cbor_decref(&b);
+}
+
 int main(void) {
   const struct CMUnitTest tests[] = {
       /* Integers */
@@ -576,11 +602,13 @@ int main(void) {
       cmocka_unit_test(test_string_different),
       cmocka_unit_test(test_string_vs_bytestring),
       cmocka_unit_test(test_string_definite_vs_indefinite),
+      cmocka_unit_test(test_string_indefinite_equal),
       /* Arrays */
       cmocka_unit_test(test_array_equal),
       cmocka_unit_test(test_array_different_order),
       cmocka_unit_test(test_array_definite_vs_indefinite),
       cmocka_unit_test(test_array_element_width_matters),
+      cmocka_unit_test(test_array_element_different_type),
       /* Maps */
       cmocka_unit_test(test_map_equal),
       cmocka_unit_test(test_map_different_order),
