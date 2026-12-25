@@ -34,6 +34,15 @@ set(CBOR_MAX_STACK_SIZE
 set(CBOR_MAX_UNCHECKED_DECLARED_SIZE
   "16"
   CACHE STRING "Largest array or map size that cbor_load preallocates without checking the input")
+# Internal tuning option (not part of the public API or <cbor/configuration.h>)
+set(CBOR_WALKER_INLINE_STACK_SIZE
+  "16"
+  CACHE STRING "Inline stack frames in iterative tree walkers (internal, not public API)")
+if(NOT CBOR_WALKER_INLINE_STACK_SIZE MATCHES "^[1-9][0-9]*$")
+  message(FATAL_ERROR
+    "CBOR_WALKER_INLINE_STACK_SIZE must be a positive integer, "
+    "got '${CBOR_WALKER_INLINE_STACK_SIZE}'")
+endif()
 
 option(WITH_TESTS "[TEST] Build unit tests (requires CMocka and a C++ compiler)" OFF)
 

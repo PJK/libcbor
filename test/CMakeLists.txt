@@ -24,6 +24,7 @@ foreach(test_file ${TESTS})
   endif()
   target_include_directories(${NAME} PUBLIC ${CMOCKA_INCLUDE_DIR})
   target_compile_definitions(${NAME} PRIVATE
+    _CBOR_WALKER_INLINE_STACK_SIZE=${CBOR_WALKER_INLINE_STACK_SIZE}
     CBOR_TEST_VECTORS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/cbor-test-vectors"
     $<$<BOOL:${BUILD_SHARED_LIBS}>:CBOR_TEST_SHARED_LIB>
     $<$<BOOL:${HUGE_FUZZ}>:HUGE_FUZZ>

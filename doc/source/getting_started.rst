@@ -90,6 +90,10 @@ A handful of configuration flags can be passed to `cmake`. The following table l
      - Enable AddressSanitizer and compatible sanitizers in Debug builds
      - ``ON``
      - ``ON``, ``OFF``
+   * - ``CBOR_WALKER_INLINE_STACK_SIZE``
+     - Inline stack frames for iterative tree walkers (internal tuning option, not public API; higher values favor deeper structures at the cost of larger stack frames)
+     - ``16``
+     - Positive integers
 
 The following options are **test-only**: they only affect test behaviour and have no effect on the library itself. They require ``WITH_TESTS=ON``.
 

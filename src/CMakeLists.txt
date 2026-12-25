@@ -34,6 +34,7 @@ add_library(cbor ${SOURCES})
 
 target_compile_definitions(cbor
   PRIVATE
+    _CBOR_WALKER_INLINE_STACK_SIZE=${CBOR_WALKER_INLINE_STACK_SIZE}
     $<$<BOOL:${BIG_ENDIAN}>:IS_BIG_ENDIAN>
     $<$<BOOL:${MSVC}>:_CRT_SECURE_NO_WARNINGS>
   PUBLIC
