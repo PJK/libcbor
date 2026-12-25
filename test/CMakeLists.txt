@@ -11,6 +11,9 @@ find_library(MATH_LIBRARY m)
 
 check_include_file("execinfo.h" HAS_EXECINFO)
 
+# Some tests run code on a thread with a small stack
+find_package(Threads)
+
 foreach(test_file ${TESTS})
   string(REGEX REPLACE ".*/([^/]+).c" "\\1" NAME ${test_file})
   message("Adding test ${NAME}")
@@ -30,6 +33,10 @@ foreach(test_file ${TESTS})
     $<$<BOOL:${HUGE_FUZZ}>:HUGE_FUZZ>
     $<$<BOOL:${PRINT_FUZZ}>:PRINT_FUZZ>
     $<$<BOOL:${HAVE_EIGHT_BYTE_SIZE_T}>:EIGHT_BYTE_SIZE_T>)
+  if(CMAKE_USE_PTHREADS_INIT)
+    target_link_libraries(${NAME} Threads::Threads)
+    target_compile_definitions(${NAME} PRIVATE CBOR_TEST_PTHREADS)
+  endif()
   add_test(NAME ${NAME} COMMAND ${NAME})
   if(COVERAGE)
     add_dependencies(coverage ${NAME})

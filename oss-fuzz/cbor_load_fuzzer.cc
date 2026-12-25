@@ -112,7 +112,21 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *Data, size_t Size) {
         limited_free(buffer);
         cbor_item_t *copied = cbor_copy(item);
         if (copied != NULL) {
+            bool equal = cbor_structurally_equal(item, copied);
+#ifndef __i386__
+            // x87 registers may change the payload of a NaN as it is copied
+            if (!equal) {
+                abort();
+            }
+#endif
+            (void)equal;
             cbor_decref(&copied);
+        }
+        cbor_item_t *definite = cbor_copy_definite(item);
+        if (definite != NULL) {
+            // Not necessarily equal to the original, but must not crash
+            (void)cbor_structurally_equal(item, definite);
+            cbor_decref(&definite);
         }
         cbor_decref(&item);
     }

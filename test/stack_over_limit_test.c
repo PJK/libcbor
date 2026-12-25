@@ -3,6 +3,10 @@
  * SPDX-License-Identifier: MIT
  */
 
+#ifdef CBOR_TEST_PTHREADS
+#include <limits.h>
+#include <pthread.h>
+#endif
 #include <stdio.h>
 #include <string.h>
 
@@ -515,7 +519,6 @@ static void verify_loaded_deep_tree(const unsigned char* buf, size_t buf_len) {
   cbor_decref(&root);
 }
 
-// Regression test for https://github.com/PJK/libcbor/issues/506:
 // Exercises all tree-walking helpers at exact CBOR_MAX_STACK_SIZE depth on both
 // right-leaning (tail) and left-leaning (heap-spilling) shapes.
 static void test_deep_walkers_at_stack_limit(void** _state _CBOR_UNUSED) {
@@ -702,8 +705,7 @@ static void test_deep_walkers_programmatic_mixed(void** _state _CBOR_UNUSED) {
 
 // Exercises the chunked-recursive OOM fallback in cbor_structurally_equal,
 // cbor_serialized_size, cbor_serialize, and cbor_describe when heap spillover
-// fails past the inline stack capacity, and OOM cleanup in cbor_copy when stack
-// growth itself fails.
+// fails past the inline stack capacity.
 static void test_deep_walkers_oom_fallback(void** _state _CBOR_UNUSED) {
   // Exceeds the inline stack by > 3x so chunked recursion runs multiple levels.
   const size_t depth = _CBOR_WALKER_INLINE_STACK_SIZE * 4;
@@ -803,28 +805,124 @@ static void test_deep_walkers_oom_fallback(void** _state _CBOR_UNUSED) {
   cbor_decref(&diff);
   cbor_decref(&copy);
   cbor_decref(&tree);
+}
 
-  // Exercise OOM at every allocation point during a deep cbor_copy; 4 of every
-  // 5 levels push a frame, so ((K + 8) * 5 / 4) levels reliably cross the
-  // inline stack and exercise both spill-failure and heap-stack-free on fail.
-  const size_t copy_depth = ((_CBOR_WALKER_INLINE_STACK_SIZE + 8) * 5) / 4;
-  cbor_item_t* deep_small = build_deep_mixed_tree(copy_depth, 5);
+// Fails every allocation of a deep copy in turn, and checks that the first copy
+// that succeeds is correct.
+static void check_copy_alloc_failures(cbor_item_t* tree, size_t max_allocs,
+                                      cbor_item_t* (*copy)(cbor_item_t*)) {
+  cbor_item_t* expected = copy(tree);
+  assert_non_null(expected);
+
   live_allocations = 0;
   cbor_set_allocs(limited_counting_malloc, limited_counting_realloc,
                   counting_free);
-  for (size_t budget = 0; budget < copy_depth * 8; budget++) {
+  cbor_item_t* res = NULL;
+  for (size_t budget = 0; res == NULL; budget++) {
+    assert_true(budget < max_allocs);
     fail_after_allocs = budget;
-    cbor_item_t* res = cbor_copy(deep_small);
-    if (res != NULL) {
-      cbor_decref(&res);
-      assert_size_equal(live_allocations, 0);
-      break;
-    }
-    assert_size_equal(live_allocations, 0);
+    res = copy(tree);
+    if (res == NULL) assert_size_equal(live_allocations, 0);
   }
+  assert_true(cbor_structurally_equal(res, expected));
+  cbor_decref(&res);
+  assert_size_equal(live_allocations, 0);
+
   cbor_set_allocs(malloc, realloc, free);
-  cbor_decref(&deep_small);
+  cbor_decref(&expected);
 }
+
+static void test_deep_copy_alloc_failures(void** _state _CBOR_UNUSED) {
+  // 4 of every 5 levels push a frame, so this outgrows the inline stack and
+  // then the first heap buffer, at a growth factor of 2.
+  const size_t depth = _CBOR_WALKER_INLINE_STACK_SIZE * 3 + 10;
+  cbor_item_t* tree = build_deep_mixed_tree(depth, 5);
+  check_copy_alloc_failures(tree, depth * 8, cbor_copy);
+  check_copy_alloc_failures(tree, depth * 8, cbor_copy_definite);
+  cbor_decref(&tree);
+}
+
+#ifdef CBOR_TEST_PTHREADS
+struct small_stack_args {
+  cbor_item_t* tree;
+  cbor_item_t* other;
+  unsigned char* buffer;
+  size_t buffer_size;
+  FILE* out;
+  // Checked by the main thread: cmocka cannot fail a test from this one
+  bool ok;
+};
+
+static void* walk_on_small_stack(void* data) {
+  struct small_stack_args* args = data;
+  args->ok = cbor_serialized_size(args->tree) == args->buffer_size;
+  args->ok &= cbor_serialize(args->tree, args->buffer, args->buffer_size) ==
+              args->buffer_size;
+  args->ok &= cbor_structurally_equal(args->tree, args->other);
+  cbor_item_t* copy = cbor_copy(args->tree);
+  args->ok &= copy != NULL;
+  if (copy != NULL) cbor_decref(&copy);
+  copy = cbor_copy_definite(args->tree);
+  args->ok &= copy != NULL;
+  if (copy != NULL) cbor_decref(&copy);
+  return NULL;
+}
+
+#if CBOR_PRETTY_PRINTER
+static void* describe_on_small_stack(void* data) {
+  struct small_stack_args* args = data;
+  cbor_describe(args->tree, args->out);
+  args->ok = true;
+  return NULL;
+}
+#endif
+
+static void run_on_small_stack(void* (*run)(void*),
+                               struct small_stack_args* args) {
+  size_t stack_size = 128 * 1024;
+#ifdef PTHREAD_STACK_MIN
+  if (stack_size < (size_t)PTHREAD_STACK_MIN) {
+    stack_size = (size_t)PTHREAD_STACK_MIN;
+  }
+#endif
+  pthread_attr_t attr;
+  pthread_t thread;
+  args->ok = false;
+  assert_int_equal(pthread_attr_init(&attr), 0);
+  assert_int_equal(pthread_attr_setstacksize(&attr, stack_size), 0);
+  assert_int_equal(pthread_create(&thread, &attr, run, args), 0);
+  assert_int_equal(pthread_join(thread, NULL), 0);
+  pthread_attr_destroy(&attr);
+  assert_true(args->ok);
+}
+
+// Regression test for https://github.com/PJK/libcbor/issues/506:
+// Walking a deep tree must not use native stack space proportional to its
+// depth. Overflowing the stack crashes the test.
+static void test_deep_walkers_on_small_stack(void** _state _CBOR_UNUSED) {
+  struct small_stack_args args = {0};
+  // Recursion would need well over 1 MB, at 50 to 100 bytes per level.
+  args.tree = build_deep_mixed_tree(30000, 1);
+  args.other = build_deep_mixed_tree(30000, 1);
+  args.buffer_size = cbor_serialized_size(args.tree);
+  args.buffer = malloc(args.buffer_size);
+  assert_non_null(args.buffer);
+  run_on_small_stack(walk_on_small_stack, &args);
+  free(args.buffer);
+  cbor_decref(&args.other);
+  cbor_decref(&args.tree);
+
+#if CBOR_PRETTY_PRINTER
+  // The size of the output is quadratic in the depth because of indentation
+  args.tree = build_deep_mixed_tree(2500, 1);
+  args.out = fopen("/dev/null", "w");
+  assert_non_null(args.out);
+  run_on_small_stack(describe_on_small_stack, &args);
+  fclose(args.out);
+  cbor_decref(&args.tree);
+#endif
+}
+#endif
 
 int main(void) {
   const struct CMUnitTest tests[] = {
@@ -839,6 +937,10 @@ int main(void) {
       cmocka_unit_test(test_deep_walkers_at_stack_limit),
       cmocka_unit_test(test_deep_walkers_programmatic_mixed),
       cmocka_unit_test(test_deep_walkers_oom_fallback),
+      cmocka_unit_test(test_deep_copy_alloc_failures),
+#ifdef CBOR_TEST_PTHREADS
+      cmocka_unit_test(test_deep_walkers_on_small_stack),
+#endif
   };
   return cmocka_run_group_tests(tests, NULL, NULL);
 }
