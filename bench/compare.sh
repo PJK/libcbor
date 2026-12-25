@@ -190,6 +190,9 @@ measure_side() {
   log "$side: measuring allocations ($count cases)"
   # shellcheck disable=SC2086
   "$bin" alloc $cases >>"$results"
+  log "$side: measuring stack usage ($count cases)"
+  # shellcheck disable=SC2086
+  "$bin" stack $cases >>"$results"
   if [[ "$MODE" == callgrind ]]; then
     log "$side: counting instructions with callgrind ($JOBS jobs)"
     local out="$WORK/callgrind-$side"
