@@ -67,8 +67,9 @@ void* _cbor_realloc_multiple(void* pointer, size_t item_size,
 #ifndef _CBOR_WALKER_INLINE_STACK_SIZE
 #define _CBOR_WALKER_INLINE_STACK_SIZE 16
 #endif
-#if _CBOR_WALKER_INLINE_STACK_SIZE < 1
-#error "_CBOR_WALKER_INLINE_STACK_SIZE must be at least 1"
+// Large buffers on the native stack would defeat the purpose of the walkers
+#if _CBOR_WALKER_INLINE_STACK_SIZE < 1 || _CBOR_WALKER_INLINE_STACK_SIZE > 256
+#error "_CBOR_WALKER_INLINE_STACK_SIZE must be between 1 and 256"
 #endif
 
 /** Grow an inline-backed stack buffer to the heap, or reallocate an existing

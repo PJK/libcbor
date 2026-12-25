@@ -14,6 +14,7 @@
 #include "cbor/tags.h"
 #include "encoding.h"
 #include "internal/memory_utils.h"
+#include "internal/walker.h"
 
 /** Largest integer that can be encoded as embedded in the item leading byte. */
 const uint64_t kMaxEmbeddedInt = 23;
@@ -41,15 +42,6 @@ static inline bool _cbor_add_serialized_size(size_t* total, size_t delta) {
   }
   *total += delta;
   return true;
-}
-
-static inline const cbor_item_t* _cbor_ser_container_child(
-    const cbor_item_t* container, bool is_map, size_t idx) {
-  if (is_map) {
-    const struct cbor_pair* pairs = (const struct cbor_pair*)container->data;
-    return (idx & 1) == 0 ? pairs[idx >> 1].key : pairs[idx >> 1].value;
-  }
-  return ((cbor_item_t* const*)container->data)[idx];
 }
 
 static inline size_t _cbor_definite_payload_size(size_t length) {
@@ -186,7 +178,7 @@ size_t cbor_serialized_size(const cbor_item_t* item) {
       size_t child_count = is_map ? count * 2 : count;
       if (child_count > 0) {
         if (child_count == 1) {
-          cur = _cbor_ser_container_child(cur, is_map, 0);
+          cur = _cbor_container_child(cur, is_map, 0);
           continue;
         }
         if (depth == capacity) {
@@ -201,8 +193,8 @@ size_t cbor_serialized_size(const cbor_item_t* item) {
             // `_CBOR_WALKER_INLINE_STACK_SIZE`-frame inline stack, bounding
             // native recursion to 1 C frame per chunk of nesting levels.
             for (size_t i = 0; i < child_count; i++) {
-              size_t child_size = cbor_serialized_size(
-                  _cbor_ser_container_child(cur, is_map, i));
+              size_t child_size =
+                  cbor_serialized_size(_cbor_container_child(cur, is_map, i));
               if (!_cbor_add_serialized_size(&total, child_size)) {
                 goto done;
               }
@@ -212,7 +204,7 @@ size_t cbor_serialized_size(const cbor_item_t* item) {
           frames = grown;
         }
         frames[depth++] = (struct _cbor_size_frame){.item = cur, .idx = 1};
-        cur = _cbor_ser_container_child(cur, is_map, 0);
+        cur = _cbor_container_child(cur, is_map, 0);
         continue;
       }
     } else {
@@ -230,7 +222,7 @@ size_t cbor_serialized_size(const cbor_item_t* item) {
     size_t child_count = is_map ? top->item->metadata.map_metadata.end_ptr * 2
                                 : top->item->metadata.array_metadata.end_ptr;
     size_t idx = top->idx++;
-    cur = _cbor_ser_container_child(top->item, is_map, idx);
+    cur = _cbor_container_child(top->item, is_map, idx);
     if (idx + 1 == child_count) {
       depth--;
     }
@@ -468,7 +460,7 @@ static size_t _cbor_serialize_iter(const cbor_item_t* cur,
           if (!is_def) {
             pending_breaks++;
           }
-          cur = _cbor_ser_container_child(cur, is_map, 0);
+          cur = _cbor_container_child(cur, is_map, 0);
           continue;
         }
         if (depth == capacity) {
@@ -485,9 +477,9 @@ static size_t _cbor_serialize_iter(const cbor_item_t* cur,
             // any enclosing tail breaks, which are emitted right after `cur`'s
             // own break at `finish_node`.
             for (size_t i = 0; i < child_count; i++) {
-              size_t child_w = _cbor_serialize_iter(
-                  _cbor_ser_container_child(cur, is_map, i), buffer + written,
-                  buffer_size - written);
+              size_t child_w =
+                  _cbor_serialize_iter(_cbor_container_child(cur, is_map, i),
+                                       buffer + written, buffer_size - written);
               if (child_w == 0) goto fail;
               written += child_w;
             }
@@ -501,7 +493,7 @@ static size_t _cbor_serialize_iter(const cbor_item_t* cur,
         frames[depth++] = (struct _cbor_ser_frame){
             .item = cur, .idx = 1, .breaks = pending_breaks};
         pending_breaks = 0;
-        cur = _cbor_ser_container_child(cur, is_map, 0);
+        cur = _cbor_container_child(cur, is_map, 0);
         continue;
       }
       if (!is_def) {
@@ -556,7 +548,7 @@ static size_t _cbor_serialize_iter(const cbor_item_t* cur,
     size_t child_count = is_map ? top->item->metadata.map_metadata.end_ptr * 2
                                 : top->item->metadata.array_metadata.end_ptr;
     size_t idx = top->idx++;
-    cur = _cbor_ser_container_child(top->item, is_map, idx);
+    cur = _cbor_container_child(top->item, is_map, idx);
     if (idx + 1 == child_count) {
       bool is_def = is_map ? (top->item->metadata.map_metadata.type ==
                               _CBOR_METADATA_DEFINITE)

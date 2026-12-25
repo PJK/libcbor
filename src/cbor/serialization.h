@@ -21,6 +21,11 @@ extern "C" {
 
 /** Serialize the given item
  *
+ * Allocates a temporary buffer if \p item is deeply nested. An allocation
+ * failure does not make the call fail: it falls back to recursion, which uses
+ * native stack space proportional to the nesting depth. The same applies to
+ * #cbor_serialize_array, #cbor_serialize_map, and #cbor_serialize_tag.
+ *
  * @param item A data item
  * @param buffer Buffer to serialize to
  * @param buffer_size Size of the \p buffer
@@ -33,7 +38,8 @@ _CBOR_NODISCARD CBOR_EXPORT size_t cbor_serialize(const cbor_item_t* item,
 /** Compute the length (in bytes) of the item when serialized using
  * `cbor_serialize`.
  *
- * Time complexity is proportional to the number of nested items.
+ * Time complexity is proportional to the number of nested items. Allocates
+ * under the same conditions as #cbor_serialize.
  *
  * @param item A data item
  * @return Length (>= 1) of the item when serialized. 0 if the length overflows

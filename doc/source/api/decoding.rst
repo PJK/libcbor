@@ -176,8 +176,13 @@ libcbor's decoders as designed.
    tree-walking routines — :func:`cbor_serialize`, :func:`cbor_serialized_size`,
    :func:`cbor_copy`, :func:`cbor_copy_definite`,
    :func:`cbor_structurally_equal`, and ``cbor_describe`` — also walk trees
-   iteratively using a small inline stack buffer that spills to the heap when
-   needed. Recursive client code traversing decoded trees still uses native
+   iteratively, using a small inline stack buffer that spills to the heap when
+   needed. If that allocation fails, the copying routines return ``NULL``; the
+   others fall back to recursion and use native stack space proportional to the
+   tree's depth (tens of kilobytes at 2048 levels). Keep this in mind when
+   combining a capping allocator with small thread stacks.
+
+   Recursive client code traversing decoded trees still uses native
    call-stack frames proportional to the tree's depth; applications with
    recursive walkers on constrained thread stacks should lower
    ``CBOR_MAX_STACK_SIZE``, enforce a shallower depth limit before traversing

@@ -38,9 +38,10 @@ set(CBOR_MAX_UNCHECKED_DECLARED_SIZE
 set(CBOR_WALKER_INLINE_STACK_SIZE
   "16"
   CACHE STRING "Inline stack frames in iterative tree walkers (internal, not public API)")
-if(NOT CBOR_WALKER_INLINE_STACK_SIZE MATCHES "^[1-9][0-9]*$")
+if(NOT CBOR_WALKER_INLINE_STACK_SIZE MATCHES "^[1-9][0-9]*$"
+   OR CBOR_WALKER_INLINE_STACK_SIZE GREATER 256)
   message(FATAL_ERROR
-    "CBOR_WALKER_INLINE_STACK_SIZE must be a positive integer, "
+    "CBOR_WALKER_INLINE_STACK_SIZE must be an integer between 1 and 256, "
     "got '${CBOR_WALKER_INLINE_STACK_SIZE}'")
 endif()
 

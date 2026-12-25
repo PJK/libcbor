@@ -854,9 +854,9 @@ static void test_map_value_alloc_failure(void** _state _CBOR_UNUSED) {
       cbor_map_add(item, (struct cbor_pair){cbor_move(cbor_build_uint8(42)),
                                             cbor_move(cbor_build_bool(true))}));
 
-  WITH_MOCK_MALLOC({ assert_null(cbor_copy(item)); }, 3,
-                   // New map, key copy, value copy
-                   MALLOC, MALLOC, MALLOC_FAIL);
+  WITH_MOCK_MALLOC({ assert_null(cbor_copy(item)); }, 4,
+                   // New map, key copy, add key, value copy
+                   MALLOC, MALLOC, REALLOC, MALLOC_FAIL);
   assert_size_equal(cbor_refcount(item), 1);
 
   cbor_decref(&item);
@@ -868,9 +868,9 @@ static void test_map_add_failure(void** _state _CBOR_UNUSED) {
       cbor_map_add(item, (struct cbor_pair){cbor_move(cbor_build_uint8(42)),
                                             cbor_move(cbor_build_bool(true))}));
 
-  WITH_MOCK_MALLOC({ assert_null(cbor_copy(item)); }, 4,
-                   // New map, key copy, value copy, add
-                   MALLOC, MALLOC, MALLOC, REALLOC_FAIL);
+  WITH_MOCK_MALLOC({ assert_null(cbor_copy(item)); }, 3,
+                   // New map, key copy, add key
+                   MALLOC, MALLOC, REALLOC_FAIL);
   assert_size_equal(cbor_refcount(item), 1);
 
   cbor_decref(&item);
@@ -886,8 +886,8 @@ static void test_map_second_key_failure(void** _state _CBOR_UNUSED) {
                                cbor_move(cbor_build_bool(false))}));
 
   WITH_MOCK_MALLOC({ assert_null(cbor_copy(item)); }, 5,
-                   // New map, key copy, value copy, add, second key copy
-                   MALLOC, MALLOC, MALLOC, REALLOC, MALLOC_FAIL);
+                   // New map, key copy, add key, value copy, second key copy
+                   MALLOC, MALLOC, REALLOC, MALLOC, MALLOC_FAIL);
   assert_size_equal(cbor_refcount(item), 1);
 
   cbor_decref(&item);
