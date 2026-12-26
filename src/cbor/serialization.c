@@ -13,6 +13,7 @@
 #include "cbor/strings.h"
 #include "cbor/tags.h"
 #include "encoding.h"
+#include "internal/encoders.h"
 #include "internal/memory_utils.h"
 #include "internal/walker.h"
 
@@ -105,9 +106,12 @@ static size_t _cbor_leaf_serialized_size(const cbor_item_t* item) {
       CBOR_ASSERT(cbor_float_get_width(item) >= CBOR_FLOAT_0 &&
                   cbor_float_get_width(item) <= CBOR_FLOAT_64);
       switch (item->metadata.float_ctrl_metadata.width) {
-        case CBOR_FLOAT_0:
-          return _cbor_encoded_header_size(
-              item->metadata.float_ctrl_metadata.ctrl);
+        case CBOR_FLOAT_0: {
+          const uint8_t value = item->metadata.float_ctrl_metadata.ctrl;
+          // Ctrl items cannot hold reserved values, see cbor_set_ctrl
+          CBOR_ASSERT(!_cbor_is_reserved_simple_value(value));
+          return value <= kMaxEmbeddedInt ? 1 : 2;
+        }
         case CBOR_FLOAT_16:
           return 3;
         case CBOR_FLOAT_32:

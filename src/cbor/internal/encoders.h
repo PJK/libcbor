@@ -12,6 +12,12 @@
 extern "C" {
 #endif
 
+/** Is this one of the simple values 24 to 31, which are reserved by RFC 8949
+ * Section 3.3 and have no well-formed encoding? */
+static inline bool _cbor_is_reserved_simple_value(uint8_t value) {
+  return value >= 24 && value <= 31;
+}
+
 _CBOR_NODISCARD
 size_t _cbor_encode_uint8(uint8_t value, unsigned char* buffer,
                           size_t buffer_size, uint8_t offset);

@@ -623,7 +623,7 @@ static void test_serialize_ctrl(void** _state _CBOR_UNUSED) {
 
 static void test_serialize_long_ctrl(void** _state _CBOR_UNUSED) {
   cbor_item_t* item = cbor_new_ctrl();
-  cbor_set_ctrl(item, 254);
+  assert_true(cbor_set_ctrl(item, 254));
 
   assert_size_equal(2, cbor_serialize(item, buffer, 512));
   assert_memory_equal(buffer, ((unsigned char[]){0xF8, 0xFE}), 2);
@@ -650,6 +650,27 @@ static void test_serialize_unassigned_ctrl(void** _state _CBOR_UNUSED) {
   assert_memory_equal(buffer, ((unsigned char[]){0xF8, 0x20}), 2);
   assert_size_equal(cbor_serialized_size(item), 2);
   cbor_decref(&item);
+}
+
+static void test_serialize_all_ctrls(void** _state _CBOR_UNUSED) {
+  for (int value = 0; value <= UINT8_MAX; value++) {
+    cbor_item_t* item = cbor_build_ctrl((uint8_t)value);
+    if (value >= 24 && value <= 31) {
+      assert_null(item);
+      continue;
+    }
+    assert_non_null(item);
+    size_t size = cbor_serialized_size(item);
+    assert_size_equal(size, value <= 23 ? 1 : 2);
+    assert_size_equal(cbor_serialize(item, buffer, 512), size);
+
+    struct cbor_load_result res;
+    cbor_item_t* loaded = cbor_load(buffer, size, &res);
+    assert_non_null(loaded);
+    assert_int_equal(cbor_ctrl_value(loaded), value);
+    cbor_decref(&loaded);
+    cbor_decref(&item);
+  }
 }
 
 static void test_auto_serialize(void** _state _CBOR_UNUSED) {
@@ -854,6 +875,7 @@ int main(void) {
       cmocka_unit_test(test_serialize_ctrl),
       cmocka_unit_test(test_serialize_long_ctrl),
       cmocka_unit_test(test_serialize_unassigned_ctrl),
+      cmocka_unit_test(test_serialize_all_ctrls),
       cmocka_unit_test(test_auto_serialize),
       cmocka_unit_test(test_auto_serialize_no_size),
       cmocka_unit_test(test_auto_serialize_too_large),

@@ -6,6 +6,7 @@
 #include "floats_ctrls.h"
 #include <math.h>
 #include "assert.h"
+#include "internal/encoders.h"
 
 cbor_float_width cbor_float_get_width(const cbor_item_t* item) {
   CBOR_ASSERT(cbor_isa_float_ctrl(item));
@@ -83,10 +84,12 @@ void cbor_set_float8(cbor_item_t* item, double value) {
   *((double*)item->data) = value;
 }
 
-void cbor_set_ctrl(cbor_item_t* item, uint8_t value) {
+bool cbor_set_ctrl(cbor_item_t* item, uint8_t value) {
   CBOR_ASSERT(cbor_isa_float_ctrl(item));
   CBOR_ASSERT(cbor_float_get_width(item) == CBOR_FLOAT_0);
+  if (_cbor_is_reserved_simple_value(value)) return false;
   item->metadata.float_ctrl_metadata.ctrl = value;
+  return true;
 }
 
 void cbor_set_bool(cbor_item_t* item, bool value) {
@@ -144,19 +147,9 @@ cbor_item_t* cbor_new_float8(void) {
   return item;
 }
 
-cbor_item_t* cbor_new_null(void) {
-  cbor_item_t* item = cbor_new_ctrl();
-  _CBOR_NOTNULL(item);
-  cbor_set_ctrl(item, CBOR_CTRL_NULL);
-  return item;
-}
+cbor_item_t* cbor_new_null(void) { return cbor_build_ctrl(CBOR_CTRL_NULL); }
 
-cbor_item_t* cbor_new_undef(void) {
-  cbor_item_t* item = cbor_new_ctrl();
-  _CBOR_NOTNULL(item);
-  cbor_set_ctrl(item, CBOR_CTRL_UNDEF);
-  return item;
-}
+cbor_item_t* cbor_new_undef(void) { return cbor_build_ctrl(CBOR_CTRL_UNDEF); }
 
 cbor_item_t* cbor_build_bool(bool value) {
   return cbor_build_ctrl(value ? CBOR_CTRL_TRUE : CBOR_CTRL_FALSE);
@@ -184,8 +177,9 @@ cbor_item_t* cbor_build_float8(double value) {
 }
 
 cbor_item_t* cbor_build_ctrl(uint8_t value) {
+  if (_cbor_is_reserved_simple_value(value)) return NULL;
   cbor_item_t* item = cbor_new_ctrl();
   _CBOR_NOTNULL(item);
-  cbor_set_ctrl(item, value);
+  item->metadata.float_ctrl_metadata.ctrl = value;
   return item;
 }
