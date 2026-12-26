@@ -149,15 +149,10 @@ _CBOR_NODISCARD CBOR_EXPORT cbor_item_t* cbor_build_bool(bool value);
 
 /** Assign a control value
  *
- * \rst
- * .. warning::
- *   It is possible to produce an invalid CBOR value by assigning an invalid
- *   value using this mechanism. Please consult the standard before use.
- * \endrst
- *
  * @param item A ctrl item
- * @param value The simple value to assign. Please consult the standard for
- * 	allowed values
+ * @param value The simple value to assign. Any value in the range 0 to 255 is
+ * accepted, but 24 to 31 are reserved by RFC 8949 and have no well-formed
+ * encoding; serializing the resulting item fails (see #cbor_encode_ctrl)
  */
 CBOR_EXPORT void cbor_set_ctrl(cbor_item_t* item, uint8_t value);
 
@@ -227,8 +222,7 @@ _CBOR_NODISCARD CBOR_EXPORT cbor_item_t* cbor_build_float8(double value);
  *
  * @param value the value to use. Any simple value in the range 0 to 255 is
  * accepted, but 24 to 31 are reserved by RFC 8949 and have no well-formed
- * encoding; the resulting item will serialize, but decoders (including
- * libcbor's own) will reject the output
+ * encoding; serializing the resulting item fails (see #cbor_encode_ctrl)
  * @return Reference to the new ctrl item. The item's reference count is
  * initialized to one and must be released using `cbor_decref`.
  * @return `NULL` if memory allocation fails

@@ -105,9 +105,14 @@ static size_t _cbor_leaf_serialized_size(const cbor_item_t* item) {
       CBOR_ASSERT(cbor_float_get_width(item) >= CBOR_FLOAT_0 &&
                   cbor_float_get_width(item) <= CBOR_FLOAT_64);
       switch (item->metadata.float_ctrl_metadata.width) {
-        case CBOR_FLOAT_0:
-          return _cbor_encoded_header_size(
-              item->metadata.float_ctrl_metadata.ctrl);
+        case CBOR_FLOAT_0: {
+          uint8_t value = item->metadata.float_ctrl_metadata.ctrl;
+          // Reserved simple values have no well-formed encoding; see
+          // cbor_encode_ctrl
+          if (value <= kMaxEmbeddedInt) return 1;
+          if (value < 32) return 0;
+          return 2;
+        }
         case CBOR_FLOAT_16:
           return 3;
         case CBOR_FLOAT_32:
