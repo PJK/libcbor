@@ -54,4 +54,36 @@ void* _cbor_alloc_multiple(size_t item_size, size_t item_count);
 void* _cbor_realloc_multiple(void* pointer, size_t item_size,
                              size_t item_count);
 
+/** Internal tuning constant (not public API): number of traversal frames kept
+ * on the native C stack before spilling to the heap in iterative tree walkers
+ * (`cbor_serialize*`, `cbor_serialized_size`, `cbor_structurally_equal`, and
+ * `cbor_describe`).
+ *
+ * Higher values are more efficient for deeply nested structures (fewer heap
+ * spills and shallower OOM-fallback recursion) at the cost of a larger per-call
+ * C stack frame. Set via the `CBOR_WALKER_INLINE_STACK_SIZE` CMake option (or
+ * `-D_CBOR_WALKER_INLINE_STACK_SIZE=N` outside CMake).
+ */
+#ifndef _CBOR_WALKER_INLINE_STACK_SIZE
+#define _CBOR_WALKER_INLINE_STACK_SIZE 8
+#endif
+// Large buffers on the native stack would defeat the purpose of the walkers
+#if _CBOR_WALKER_INLINE_STACK_SIZE < 1 || _CBOR_WALKER_INLINE_STACK_SIZE > 256
+#error "_CBOR_WALKER_INLINE_STACK_SIZE must be between 1 and 256"
+#endif
+
+/** Grow an inline-backed stack buffer to the heap, or reallocate an existing
+ * heap buffer.
+ *
+ * When \p data == \p inline_buf, allocates a new heap buffer of grown capacity
+ * and copies \p count elements of size \p elem_size from \p inline_buf.
+ * Otherwise reallocates \p data in place. Updates \p *capacity on success.
+ *
+ * @return Pointer to the grown buffer, or `NULL` on overflow or allocation
+ * failure (leaving \p data and \p *capacity unchanged).
+ */
+_CBOR_NODISCARD CBOR_NO_EXPORT _CBOR_COLD void* _cbor_grow_inline_stack(
+    void* data, const void* inline_buf, size_t elem_size, size_t count,
+    size_t* capacity);
+
 #endif  // LIBCBOR_MEMORY_UTILS_H

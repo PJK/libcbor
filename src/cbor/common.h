@@ -458,8 +458,10 @@ CBOR_EXPORT cbor_item_t* cbor_move(cbor_item_t* item);
  * - **Tagged item**: two tags with no item set are equal if their tag numbers
  *   are, and a tag with no item set is never equal to one with an item.
  *
- * Runs in time linear in the encoded byte size of the items and performs no
- * additional memory allocations.
+ * Runs in time linear in the encoded byte size of the items. Allocates a
+ * temporary buffer if the items are deeply nested. An allocation failure does
+ * not affect the result: it falls back to recursion, which uses native stack
+ * space proportional to the nesting depth.
  *
  * \rst
  * .. note::

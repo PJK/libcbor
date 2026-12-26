@@ -214,6 +214,45 @@ static void test_serialize_indef_string_size_overflow(
   cbor_decref(&item);
 }
 
+static void test_serialized_size_container_overflow(
+    void** _state _CBOR_UNUSED) {
+  // Fake a definite bytestring whose serialized size is exactly SIZE_MAX - 1,
+  // so placing it first in a 2-element array brings the running total to
+  // SIZE_MAX and any second element overflows size_t.
+  cbor_item_t* filler = cbor_new_definite_bytestring();
+  unsigned char* data = malloc(1);
+  assert_non_null(data);
+  cbor_bytestring_set_handle(filler, data, SIZE_MAX - 16);
+  size_t delta = SIZE_MAX - cbor_serialized_size(filler) - 1;
+  filler->metadata.bytestring_metadata.length += delta;
+  assert_size_equal(cbor_serialized_size(filler), SIZE_MAX - 1);
+
+  // 1. Overflow on nested tag header
+  cbor_item_t* arr_tag = cbor_new_definite_array(2);
+  assert_true(cbor_array_push(arr_tag, filler));
+  assert_true(cbor_array_push(
+      arr_tag, cbor_move(cbor_build_tag(0, cbor_move(cbor_build_uint8(0))))));
+  assert_size_equal(cbor_serialized_size(arr_tag), 0);
+  cbor_decref(&arr_tag);
+
+  // 2. Overflow on nested container header
+  cbor_item_t* arr_nested = cbor_new_definite_array(2);
+  assert_true(cbor_array_push(arr_nested, filler));
+  assert_true(
+      cbor_array_push(arr_nested, cbor_move(cbor_new_definite_array(0))));
+  assert_size_equal(cbor_serialized_size(arr_nested), 0);
+  cbor_decref(&arr_nested);
+
+  // 3. Overflow on nested leaf
+  cbor_item_t* arr_leaf = cbor_new_definite_array(2);
+  assert_true(cbor_array_push(arr_leaf, filler));
+  assert_true(cbor_array_push(arr_leaf, cbor_move(cbor_build_uint8(0))));
+  assert_size_equal(cbor_serialized_size(arr_leaf), 0);
+  cbor_decref(&arr_leaf);
+
+  cbor_decref(&filler);
+}
+
 static void test_serialize_bytestring_no_space(void** _state _CBOR_UNUSED) {
   cbor_item_t* item = cbor_new_definite_bytestring();
   unsigned char* data = malloc(12);
@@ -789,6 +828,7 @@ int main(void) {
       cmocka_unit_test(test_serialize_string_size_overflow),
       cmocka_unit_test(test_serialize_indef_bytestring_size_overflow),
       cmocka_unit_test(test_serialize_indef_string_size_overflow),
+      cmocka_unit_test(test_serialized_size_container_overflow),
       cmocka_unit_test(test_serialize_bytestring_no_space),
       cmocka_unit_test(test_serialize_indefinite_bytestring_no_space),
       cmocka_unit_test(test_serialize_definite_string),

@@ -3,10 +3,16 @@
  * SPDX-License-Identifier: MIT
  */
 
+#ifdef CBOR_TEST_PTHREADS
+#include <limits.h>
+#include <pthread.h>
+#endif
+#include <stdio.h>
 #include <string.h>
 
 #include "assertions.h"
 #include "cbor.h"
+#include "cbor/internal/memory_utils.h"
 
 static size_t generate_overflow_data(unsigned char** overflow_data) {
   int i;
@@ -430,6 +436,503 @@ static void test_deep_decref_mixed_containers_and_shared_refs(
   cbor_set_allocs(malloc, realloc, free);
 }
 
+static void* always_failing_malloc(size_t size _CBOR_UNUSED) { return NULL; }
+
+static void* always_failing_realloc(void* ptr _CBOR_UNUSED,
+                                    size_t size _CBOR_UNUSED) {
+  return NULL;
+}
+
+static size_t fail_after_allocs = 0;
+
+static void* limited_counting_malloc(size_t size) {
+  if (fail_after_allocs == 0) {
+    return NULL;
+  }
+  fail_after_allocs--;
+  return counting_malloc(size);
+}
+
+static void* limited_counting_realloc(void* ptr, size_t size) {
+  if (fail_after_allocs == 0) {
+    return NULL;
+  }
+  fail_after_allocs--;
+  return counting_realloc(ptr, size);
+}
+
+// Verify copy, copy_definite, serialized_size, serialize, serialize_alloc, and
+// structurally_equal on a loaded CBOR buffer at CBOR_MAX_STACK_SIZE depth.
+static void verify_loaded_deep_tree(const unsigned char* buf, size_t buf_len) {
+  struct cbor_load_result res;
+  cbor_item_t* root = cbor_load(buf, buf_len, &res);
+  assert_non_null(root);
+  assert_size_equal(res.error.code, CBOR_ERR_NONE);
+  assert_size_equal(res.read, buf_len);
+
+  assert_size_equal(cbor_serialized_size(root), buf_len);
+
+  unsigned char* out = NULL;
+  size_t out_size = 0;
+  assert_size_equal(cbor_serialize_alloc(root, &out, &out_size), buf_len);
+  assert_non_null(out);
+  assert_size_equal(out_size, buf_len);
+  assert_memory_equal(out, buf, buf_len);
+  _cbor_free(out);
+
+  // Direct type-specific serializer entry points must also be iterative.
+  unsigned char* direct_buf = (unsigned char*)malloc(buf_len);
+  assert_non_null(direct_buf);
+  size_t direct_written = 0;
+  if (cbor_isa_array(root)) {
+    direct_written = cbor_serialize_array(root, direct_buf, buf_len);
+  } else if (cbor_isa_map(root)) {
+    direct_written = cbor_serialize_map(root, direct_buf, buf_len);
+  } else if (cbor_isa_tag(root)) {
+    direct_written = cbor_serialize_tag(root, direct_buf, buf_len);
+  }
+  assert_size_equal(direct_written, buf_len);
+  assert_memory_equal(direct_buf, buf, buf_len);
+  free(direct_buf);
+
+  cbor_item_t* copy = cbor_copy(root);
+  assert_non_null(copy);
+  assert_ptr_not_equal(copy, root);
+  assert_true(cbor_structurally_equal(root, copy));
+  assert_true(cbor_structurally_equal(copy, root));
+
+  cbor_item_t* def_copy = cbor_copy_definite(root);
+  assert_non_null(def_copy);
+  size_t def_size = cbor_serialized_size(def_copy);
+  assert_true(def_size > 0);
+  unsigned char* def_out = NULL;
+  size_t def_out_size = 0;
+  assert_size_equal(cbor_serialize_alloc(def_copy, &def_out, &def_out_size),
+                    def_size);
+  cbor_item_t* def_reloaded = cbor_load(def_out, def_out_size, &res);
+  assert_non_null(def_reloaded);
+  assert_true(cbor_structurally_equal(def_copy, def_reloaded));
+  _cbor_free(def_out);
+  cbor_decref(&def_reloaded);
+  cbor_decref(&def_copy);
+  cbor_decref(&copy);
+  cbor_decref(&root);
+}
+
+// Exercises all tree-walking helpers at exact CBOR_MAX_STACK_SIZE depth on both
+// right-leaning (tail) and left-leaning (heap-spilling) shapes.
+static void test_deep_walkers_at_stack_limit(void** _state _CBOR_UNUSED) {
+  const size_t depth = CBOR_MAX_STACK_SIZE;
+
+  // 1. Left-leaning definite arrays: [[[...0], 1], 1] (forces heap stack spill)
+  {
+    const size_t len = depth * 2 + 1;
+    unsigned char* buf = (unsigned char*)malloc(len);
+    assert_non_null(buf);
+    memset(buf, 0x82, depth);
+    buf[depth] = 0x00;
+    memset(buf + depth + 1, 0x01, depth);
+    verify_loaded_deep_tree(buf, len);
+    free(buf);
+  }
+
+  // 2. Left-leaning indefinite arrays: [_ [_ ...0, 1], 1] (parks breaks)
+  {
+    const size_t len = depth * 3 + 1;
+    unsigned char* buf = (unsigned char*)malloc(len);
+    assert_non_null(buf);
+    memset(buf, 0x9F, depth);
+    buf[depth] = 0x00;
+    for (size_t i = 0; i < depth; i++) {
+      buf[depth + 1 + i * 2] = 0x01;
+      buf[depth + 1 + i * 2 + 1] = 0xFF;
+    }
+    verify_loaded_deep_tree(buf, len);
+    free(buf);
+  }
+
+  // 3. Alternating 1-element and 2-element indefinite arrays to exercise
+  //    parking tail-eliminated breaks across pushed stack frames:
+  //    [_ [_ 0, [_ [_ ...]]]]
+  {
+    const size_t pairs = depth / 2;
+    const size_t len = pairs * 5 + 1;
+    unsigned char* buf = (unsigned char*)malloc(len);
+    assert_non_null(buf);
+    size_t p = 0;
+    for (size_t i = 0; i < pairs; i++) {
+      buf[p++] = 0x9F;  // outer 1-element indef array (tail)
+      buf[p++] = 0x9F;  // inner 2-element indef array (pushes frame)
+      buf[p++] = 0x00;  // first element
+    }
+    buf[p++] = 0x01;  // innermost tail leaf
+    for (size_t i = 0; i < pairs * 2; i++) {
+      buf[p++] = 0xFF;
+    }
+    assert_size_equal(p, len);
+    verify_loaded_deep_tree(buf, len);
+    free(buf);
+  }
+
+  // 4. Nested definite maps in key position (forces heap spill & pending_key)
+  {
+    const size_t len = depth * 2 + 1;
+    unsigned char* buf = (unsigned char*)malloc(len);
+    assert_non_null(buf);
+    memset(buf, 0xA1, depth);
+    buf[depth] = 0x01;
+    memset(buf + depth + 1, 0x02, depth);
+    verify_loaded_deep_tree(buf, len);
+    free(buf);
+  }
+
+  // 5. Nested tags (exercised without relying on compiler TCO)
+  {
+    const size_t len = depth + 2;
+    unsigned char* buf = (unsigned char*)malloc(len);
+    assert_non_null(buf);
+    memset(buf, 0xC2, depth);
+    buf[depth] = 0x41;
+    buf[depth + 1] = 0x01;
+    verify_loaded_deep_tree(buf, len);
+    free(buf);
+  }
+}
+
+// Programmatically builds a mixed tree deeper than CBOR_MAX_STACK_SIZE with
+// both left-leaning and right-leaning branches, tags, indefinite strings, and
+// shared leaves, and exercises all walkers under a leak-counting allocator.
+static cbor_item_t* build_deep_mixed_tree(size_t depth, uint8_t leaf_value) {
+  cbor_item_t* cur = cbor_build_uint8(leaf_value);
+  assert_non_null(cur);
+  cbor_item_t* shared = cbor_build_uint8(7);
+  assert_non_null(shared);
+
+  for (size_t i = 0; i < depth; i++) {
+    cbor_item_t* next = NULL;
+    switch (i % 5) {
+      case 0: {
+        // Left-leaning definite array(2)
+        next = cbor_new_definite_array(2);
+        assert_non_null(next);
+        assert_true(cbor_array_push(next, cbor_move(cur)));
+        assert_true(cbor_array_push(next, shared));
+        break;
+      }
+      case 1: {
+        // Left-leaning indefinite array(2)
+        next = cbor_new_indefinite_array();
+        assert_non_null(next);
+        assert_true(cbor_array_push(next, cbor_move(cur)));
+        assert_true(cbor_array_push(next, shared));
+        break;
+      }
+      case 2: {
+        // Definite map with deep key
+        next = cbor_new_definite_map(1);
+        assert_non_null(next);
+        assert_true(cbor_map_add(
+            next, (struct cbor_pair){.key = cbor_move(cur), .value = shared}));
+        break;
+      }
+      case 3: {
+        // Indefinite map with deep value and a sibling pair
+        next = cbor_new_indefinite_map();
+        assert_non_null(next);
+        assert_true(cbor_map_add(
+            next, (struct cbor_pair){.key = shared, .value = cbor_move(cur)}));
+        assert_true(cbor_map_add(
+            next, (struct cbor_pair){.key = shared, .value = shared}));
+        break;
+      }
+      case 4: {
+        // Tag
+        next = cbor_build_tag(i, cbor_move(cur));
+        assert_non_null(next);
+        break;
+      }
+    }
+    cur = next;
+  }
+
+  cbor_decref(&shared);
+  return cur;
+}
+
+static void test_deep_walkers_programmatic_mixed(void** _state _CBOR_UNUSED) {
+  const size_t depth = 4096;
+  live_allocations = 0;
+  cbor_set_allocs(counting_malloc, counting_realloc, counting_free);
+
+  cbor_item_t* tree = build_deep_mixed_tree(depth, 42);
+  cbor_item_t* same = cbor_copy(tree);
+  assert_non_null(same);
+  assert_true(cbor_structurally_equal(tree, same));
+
+  cbor_item_t* diff = build_deep_mixed_tree(depth, 43);
+  assert_false(cbor_structurally_equal(tree, diff));
+
+  cbor_item_t* def = cbor_copy_definite(tree);
+  assert_non_null(def);
+  assert_false(cbor_structurally_equal(tree, def));
+
+  size_t expected_size = cbor_serialized_size(tree);
+  assert_true(expected_size > 0);
+  unsigned char* out = NULL;
+  size_t out_size = 0;
+  assert_size_equal(cbor_serialize_alloc(tree, &out, &out_size), expected_size);
+  assert_size_equal(out_size, expected_size);
+
+  unsigned char* same_out = NULL;
+  size_t same_size = 0;
+  assert_size_equal(cbor_serialize_alloc(same, &same_out, &same_size),
+                    expected_size);
+  assert_memory_equal(out, same_out, expected_size);
+
+  // Buffer 1 byte too small must fail cleanly without leaking the spilled stack
+  assert_size_equal(cbor_serialize(tree, out, expected_size - 1), 0);
+
+  _cbor_free(out);
+  _cbor_free(same_out);
+  cbor_decref(&def);
+  cbor_decref(&diff);
+  cbor_decref(&same);
+  cbor_decref(&tree);
+  assert_size_equal(live_allocations, 0);
+
+  cbor_set_allocs(malloc, realloc, free);
+}
+
+// Exercises the chunked-recursive OOM fallback in cbor_structurally_equal,
+// cbor_serialized_size, cbor_serialize, and cbor_describe when heap spillover
+// fails past the inline stack capacity.
+static void check_deep_walkers_oom_fallback(size_t depth) {
+  cbor_item_t* tree = build_deep_mixed_tree(depth, 10);
+  cbor_item_t* copy = cbor_copy(tree);
+  cbor_item_t* diff = build_deep_mixed_tree(depth, 11);
+  assert_non_null(copy);
+
+  size_t expected_size = cbor_serialized_size(tree);
+  assert_true(expected_size > 0);
+  unsigned char* expected_bytes = NULL;
+  size_t expected_bytes_size = 0;
+  assert_size_equal(
+      cbor_serialize_alloc(tree, &expected_bytes, &expected_bytes_size),
+      expected_size);
+
+  unsigned char* oom_bytes = (unsigned char*)malloc(expected_size);
+  assert_non_null(oom_bytes);
+
+  // Build a left-leaning array(2) tree past the inline stack with an unset
+  // tag leaf to exercise array spill + OOM fallback in cbor_describe,
+  // cbor_serialized_size, and cbor_serialize.
+  cbor_item_t* unset_tree = cbor_new_tag(99);
+  for (size_t i = 0; i < depth; i++) {
+    cbor_item_t* arr = cbor_new_definite_array(2);
+    assert_true(cbor_array_push(arr, cbor_move(unset_tree)));
+    assert_true(cbor_array_push(arr, cbor_move(cbor_build_uint8(1))));
+    unset_tree = arr;
+  }
+
+#if CBOR_PRETTY_PRINTER
+  // Also cover 1-element array tail step and empty array/map in cbor_describe.
+  cbor_item_t* small_containers = cbor_new_definite_array(1);
+  assert_true(
+      cbor_array_push(small_containers, cbor_move(cbor_new_definite_array(0))));
+  cbor_item_t* empty_map = cbor_new_definite_map(0);
+  FILE* ref_file = tmpfile();
+  assert_non_null(ref_file);
+  cbor_describe(tree, ref_file);
+  cbor_describe(unset_tree, ref_file);
+  cbor_describe(small_containers, ref_file);
+  cbor_describe(empty_map, ref_file);
+  long ref_len = ftell(ref_file);
+  assert_true(ref_len > 0);
+  rewind(ref_file);
+  char* ref_desc = (char*)malloc((size_t)ref_len);
+  assert_non_null(ref_desc);
+  assert_size_equal(fread(ref_desc, 1, (size_t)ref_len, ref_file),
+                    (size_t)ref_len);
+  fclose(ref_file);
+
+  FILE* oom_file = tmpfile();
+  assert_non_null(oom_file);
+#endif
+
+  // Force every heap allocation inside the read-only walkers to fail.
+  cbor_set_allocs(always_failing_malloc, always_failing_realloc, free);
+
+  assert_true(cbor_structurally_equal(tree, copy));
+  assert_false(cbor_structurally_equal(tree, diff));
+  assert_false(cbor_structurally_equal(tree, unset_tree));
+  assert_size_equal(cbor_serialized_size(tree), expected_size);
+  assert_size_equal(cbor_serialized_size(unset_tree), 0);
+  assert_size_equal(cbor_serialize(tree, oom_bytes, expected_size),
+                    expected_size);
+  assert_memory_equal(oom_bytes, expected_bytes, expected_size);
+  assert_size_equal(cbor_serialize(tree, oom_bytes, expected_size - 1), 0);
+  assert_size_equal(cbor_serialize(unset_tree, oom_bytes, expected_size), 0);
+#if CBOR_PRETTY_PRINTER
+  cbor_describe(tree, oom_file);
+  cbor_describe(unset_tree, oom_file);
+  cbor_describe(small_containers, oom_file);
+  cbor_describe(empty_map, oom_file);
+#endif
+
+  cbor_set_allocs(malloc, realloc, free);
+
+#if CBOR_PRETTY_PRINTER
+  long oom_len = ftell(oom_file);
+  assert_int_equal(oom_len, ref_len);
+  rewind(oom_file);
+  char* oom_desc = (char*)malloc((size_t)oom_len);
+  assert_non_null(oom_desc);
+  assert_size_equal(fread(oom_desc, 1, (size_t)oom_len, oom_file),
+                    (size_t)oom_len);
+  assert_memory_equal(oom_desc, ref_desc, (size_t)ref_len);
+  free(oom_desc);
+  free(ref_desc);
+  fclose(oom_file);
+  cbor_decref(&small_containers);
+  cbor_decref(&empty_map);
+#endif
+
+  free(oom_bytes);
+  _cbor_free(expected_bytes);
+  cbor_decref(&unset_tree);
+  cbor_decref(&diff);
+  cbor_decref(&copy);
+  cbor_decref(&tree);
+}
+
+static void test_deep_walkers_oom_fallback(void** _state _CBOR_UNUSED) {
+  // Exceeds the inline stack by > 3x so chunked recursion runs multiple levels.
+  // The mixed trees repeat every 5 levels: fall back at each kind of container.
+  for (size_t i = 0; i < 5; i++) {
+    check_deep_walkers_oom_fallback(_CBOR_WALKER_INLINE_STACK_SIZE * 4 + i);
+  }
+}
+
+// Fails every allocation of a deep copy in turn, and checks that the first copy
+// that succeeds is correct.
+static void check_copy_alloc_failures(cbor_item_t* tree, size_t max_allocs,
+                                      cbor_item_t* (*copy)(cbor_item_t*)) {
+  cbor_item_t* expected = copy(tree);
+  assert_non_null(expected);
+
+  live_allocations = 0;
+  cbor_set_allocs(limited_counting_malloc, limited_counting_realloc,
+                  counting_free);
+  cbor_item_t* res = NULL;
+  for (size_t budget = 0; res == NULL; budget++) {
+    assert_true(budget < max_allocs);
+    fail_after_allocs = budget;
+    res = copy(tree);
+    if (res == NULL) assert_size_equal(live_allocations, 0);
+  }
+  assert_true(cbor_structurally_equal(res, expected));
+  cbor_decref(&res);
+  assert_size_equal(live_allocations, 0);
+
+  cbor_set_allocs(malloc, realloc, free);
+  cbor_decref(&expected);
+}
+
+static void test_deep_copy_alloc_failures(void** _state _CBOR_UNUSED) {
+  // 4 of every 5 levels have a sibling left to copy
+  const size_t depth = 60;
+  cbor_item_t* tree = build_deep_mixed_tree(depth, 5);
+  check_copy_alloc_failures(tree, depth * 8, cbor_copy);
+  check_copy_alloc_failures(tree, depth * 8, cbor_copy_definite);
+  cbor_decref(&tree);
+}
+
+#ifdef CBOR_TEST_PTHREADS
+struct small_stack_args {
+  cbor_item_t* tree;
+  cbor_item_t* other;
+  unsigned char* buffer;
+  size_t buffer_size;
+  FILE* out;
+  // Checked by the main thread: cmocka cannot fail a test from this one
+  bool ok;
+};
+
+static void* walk_on_small_stack(void* data) {
+  struct small_stack_args* args = data;
+  args->ok = cbor_serialized_size(args->tree) == args->buffer_size;
+  args->ok &= cbor_serialize(args->tree, args->buffer, args->buffer_size) ==
+              args->buffer_size;
+  args->ok &= cbor_structurally_equal(args->tree, args->other);
+  cbor_item_t* copy = cbor_copy(args->tree);
+  args->ok &= copy != NULL;
+  if (copy != NULL) cbor_decref(&copy);
+  copy = cbor_copy_definite(args->tree);
+  args->ok &= copy != NULL;
+  if (copy != NULL) cbor_decref(&copy);
+  return NULL;
+}
+
+#if CBOR_PRETTY_PRINTER
+static void* describe_on_small_stack(void* data) {
+  struct small_stack_args* args = data;
+  cbor_describe(args->tree, args->out);
+  args->ok = true;
+  return NULL;
+}
+#endif
+
+static void run_on_small_stack(void* (*run)(void*),
+                               struct small_stack_args* args) {
+  size_t stack_size = 128 * 1024;
+#ifdef PTHREAD_STACK_MIN
+  if (stack_size < (size_t)PTHREAD_STACK_MIN) {
+    stack_size = (size_t)PTHREAD_STACK_MIN;
+  }
+#endif
+  pthread_attr_t attr;
+  pthread_t thread;
+  args->ok = false;
+  assert_int_equal(pthread_attr_init(&attr), 0);
+  assert_int_equal(pthread_attr_setstacksize(&attr, stack_size), 0);
+  assert_int_equal(pthread_create(&thread, &attr, run, args), 0);
+  assert_int_equal(pthread_join(thread, NULL), 0);
+  pthread_attr_destroy(&attr);
+  assert_true(args->ok);
+}
+
+// Regression test for https://github.com/PJK/libcbor/issues/506:
+// Walking a deep tree must not use native stack space proportional to its
+// depth. Overflowing the stack crashes the test.
+static void test_deep_walkers_on_small_stack(void** _state _CBOR_UNUSED) {
+  struct small_stack_args args = {0};
+  // Recursion would need well over 1 MB, at 50 to 100 bytes per level.
+  args.tree = build_deep_mixed_tree(30000, 1);
+  args.other = build_deep_mixed_tree(30000, 1);
+  args.buffer_size = cbor_serialized_size(args.tree);
+  args.buffer = malloc(args.buffer_size);
+  assert_non_null(args.buffer);
+  run_on_small_stack(walk_on_small_stack, &args);
+  free(args.buffer);
+  cbor_decref(&args.other);
+  cbor_decref(&args.tree);
+
+#if CBOR_PRETTY_PRINTER
+  // The size of the output is quadratic in the depth because of indentation
+  args.tree = build_deep_mixed_tree(2500, 1);
+#ifdef _WIN32
+  args.out = fopen("NUL", "w");
+#else
+  args.out = fopen("/dev/null", "w");
+#endif
+  assert_non_null(args.out);
+  run_on_small_stack(describe_on_small_stack, &args);
+  fclose(args.out);
+  cbor_decref(&args.tree);
+#endif
+}
+#endif
+
 int main(void) {
   const struct CMUnitTest tests[] = {
       cmocka_unit_test(test_stack_over_limit),
@@ -440,6 +943,13 @@ int main(void) {
       cmocka_unit_test(test_indef_break_and_empty_containers_at_stack_limit),
       cmocka_unit_test(test_truncated_deep_containers_cleanup),
       cmocka_unit_test(test_deep_decref_mixed_containers_and_shared_refs),
+      cmocka_unit_test(test_deep_walkers_at_stack_limit),
+      cmocka_unit_test(test_deep_walkers_programmatic_mixed),
+      cmocka_unit_test(test_deep_walkers_oom_fallback),
+      cmocka_unit_test(test_deep_copy_alloc_failures),
+#ifdef CBOR_TEST_PTHREADS
+      cmocka_unit_test(test_deep_walkers_on_small_stack),
+#endif
   };
   return cmocka_run_group_tests(tests, NULL, NULL);
 }

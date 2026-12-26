@@ -8,6 +8,8 @@
 #include "bytestrings.h"
 #include "data.h"
 #include "floats_ctrls.h"
+#include "internal/memory_utils.h"
+#include "internal/walker.h"
 #include "ints.h"
 #include "maps.h"
 #include "strings.h"
@@ -247,144 +249,195 @@ cbor_item_t* cbor_move(cbor_item_t* item) {
   return item;
 }
 
-bool cbor_structurally_equal(const cbor_item_t* item1,
-                             const cbor_item_t* item2) {
-  CBOR_ASSERT(item1 != NULL);
-  CBOR_ASSERT(item2 != NULL);
-  if (item1->type != item2->type) return false;
+static bool _cbor_payload_equal(const cbor_item_t* item1,
+                                const cbor_item_t* item2, size_t length) {
+  // Empty strings may have a NULL handle
+  return length == 0 || memcmp(item1->data, item2->data, length) == 0;
+}
 
+static bool _cbor_chunks_equal(const cbor_item_t* item1,
+                               const cbor_item_t* item2) {
+  const struct cbor_indefinite_string_data* data1 =
+      (const struct cbor_indefinite_string_data*)item1->data;
+  const struct cbor_indefinite_string_data* data2 =
+      (const struct cbor_indefinite_string_data*)item2->data;
+  // Chunk boundaries are part of the structure
+  if (data1->chunk_count != data2->chunk_count) return false;
+  for (size_t i = 0; i < data1->chunk_count; i++) {
+    const cbor_item_t* chunk1 = data1->chunks[i];
+    const cbor_item_t* chunk2 = data2->chunks[i];
+    size_t length = _cbor_definite_string_length(chunk1);
+    if (length != _cbor_definite_string_length(chunk2) ||
+        !_cbor_payload_equal(chunk1, chunk2, length)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Compares two items of the same type, other than arrays, maps, and tags. Runs
+// once per item, so it reads the metadata directly: calls to the exported
+// accessors cannot be inlined in shared builds.
+static bool _cbor_leaf_structurally_equal(const cbor_item_t* item1,
+                                          const cbor_item_t* item2) {
+  CBOR_ASSERT(item1->type == item2->type);
+  const union cbor_item_metadata* meta1 = &item1->metadata;
+  const union cbor_item_metadata* meta2 = &item2->metadata;
   switch (item1->type) {
     case CBOR_TYPE_UINT:
     case CBOR_TYPE_NEGINT: {
       /* Encoding width (CBOR_INT_8/16/32/64) is part of structural identity */
-      if (cbor_int_get_width(item1) != cbor_int_get_width(item2)) return false;
+      cbor_int_width width = meta1->int_metadata.width;
+      if (width != meta2->int_metadata.width) return false;
       /* Compare the raw data bytes that back the integer value */
       static const size_t int_widths[] = {1, 2, 4, 8};
-      return memcmp(item1->data, item2->data,
-                    int_widths[cbor_int_get_width(item1)]) == 0;
+      return memcmp(item1->data, item2->data, int_widths[width]) == 0;
     }
 
+    /* Definite vs. indefinite encoding is structurally distinct */
     case CBOR_TYPE_BYTESTRING: {
-      /* Definite vs. indefinite encoding is structurally distinct */
-      if (cbor_bytestring_is_definite(item1) !=
-          cbor_bytestring_is_definite(item2)) {
-        return false;
+      const struct _cbor_bytestring_metadata* bytes1 =
+          &meta1->bytestring_metadata;
+      const struct _cbor_bytestring_metadata* bytes2 =
+          &meta2->bytestring_metadata;
+      if (bytes1->type != bytes2->type) return false;
+      if (bytes1->type == _CBOR_METADATA_INDEFINITE) {
+        return _cbor_chunks_equal(item1, item2);
       }
-      if (cbor_bytestring_is_definite(item1)) {
-        if (cbor_bytestring_length(item1) != cbor_bytestring_length(item2)) {
-          return false;
-        }
-        // Empty bytestrings may have a NULL handle
-        if (cbor_bytestring_length(item1) == 0) return true;
-        return memcmp(item1->data, item2->data,
-                      cbor_bytestring_length(item1)) == 0;
-      } else {
-        /* Indefinite: chunk count and each chunk must match structurally */
-        size_t count = cbor_bytestring_chunk_count(item1);
-        if (count != cbor_bytestring_chunk_count(item2)) return false;
-        cbor_item_t** c1 = cbor_bytestring_chunks_handle(item1);
-        cbor_item_t** c2 = cbor_bytestring_chunks_handle(item2);
-        for (size_t i = 0; i < count; i++) {
-          if (!cbor_structurally_equal(c1[i], c2[i])) return false;
-        }
-        return true;
-      }
+      return bytes1->length == bytes2->length &&
+             _cbor_payload_equal(item1, item2, bytes1->length);
     }
 
     case CBOR_TYPE_STRING: {
-      /* Definite vs. indefinite encoding is structurally distinct */
-      if (cbor_string_is_definite(item1) != cbor_string_is_definite(item2)) {
-        return false;
+      const struct _cbor_string_metadata* string1 = &meta1->string_metadata;
+      const struct _cbor_string_metadata* string2 = &meta2->string_metadata;
+      if (string1->type != string2->type) return false;
+      if (string1->type == _CBOR_METADATA_INDEFINITE) {
+        return _cbor_chunks_equal(item1, item2);
       }
-      if (cbor_string_is_definite(item1)) {
-        if (cbor_string_length(item1) != cbor_string_length(item2)) {
-          return false;
-        }
-        // Empty strings may have a NULL handle
-        if (cbor_string_length(item1) == 0) return true;
-        return memcmp(item1->data, item2->data, cbor_string_length(item1)) == 0;
-      } else {
-        /* Indefinite: chunk boundaries are part of the structure */
-        size_t count = cbor_string_chunk_count(item1);
-        if (count != cbor_string_chunk_count(item2)) return false;
-        cbor_item_t** c1 = cbor_string_chunks_handle(item1);
-        cbor_item_t** c2 = cbor_string_chunks_handle(item2);
-        for (size_t i = 0; i < count; i++) {
-          if (!cbor_structurally_equal(c1[i], c2[i])) return false;
-        }
-        return true;
-      }
-    }
-
-    case CBOR_TYPE_ARRAY: {
-      /* Definite vs. indefinite encoding is structurally distinct */
-      if (cbor_array_is_definite(item1) != cbor_array_is_definite(item2)) {
-        return false;
-      }
-      size_t size = cbor_array_size(item1);
-      if (size != cbor_array_size(item2)) return false;
-      cbor_item_t** h1 = cbor_array_handle(item1);
-      cbor_item_t** h2 = cbor_array_handle(item2);
-      for (size_t i = 0; i < size; i++) {
-        if (!cbor_structurally_equal(h1[i], h2[i])) return false;
-      }
-      return true;
-    }
-
-    case CBOR_TYPE_MAP: {
-      /* Definite vs. indefinite encoding is structurally distinct */
-      if (cbor_map_is_definite(item1) != cbor_map_is_definite(item2)) {
-        return false;
-      }
-      size_t size = cbor_map_size(item1);
-      if (size != cbor_map_size(item2)) return false;
-      /*
-       * Structural equality for maps is positional: pair at index i in item1
-       * must match pair at index i in item2 (both key and value). This reflects
-       * the encoded byte order. Use cbor_map_handle to avoid refcount churn.
-       */
-      struct cbor_pair* p1 = cbor_map_handle(item1);
-      struct cbor_pair* p2 = cbor_map_handle(item2);
-      for (size_t i = 0; i < size; i++) {
-        if (!cbor_structurally_equal(p1[i].key, p2[i].key) ||
-            !cbor_structurally_equal(p1[i].value, p2[i].value)) {
-          return false;
-        }
-      }
-      return true;
-    }
-
-    case CBOR_TYPE_TAG: {
-      if (cbor_tag_value(item1) != cbor_tag_value(item2)) return false;
-      /* Access the tagged item directly to avoid refcount churn */
-      cbor_item_t* t1 = item1->metadata.tag_metadata.tagged_item;
-      cbor_item_t* t2 = item2->metadata.tag_metadata.tagged_item;
-      if (t1 == NULL && t2 == NULL) return true;
-      if (t1 == NULL || t2 == NULL) return false;
-      return cbor_structurally_equal(t1, t2);
+      return string1->length == string2->length &&
+             _cbor_payload_equal(item1, item2, string1->length);
     }
 
     case CBOR_TYPE_FLOAT_CTRL: {
       /* Encoding width (CBOR_FLOAT_0/16/32/64) is part of structural identity
        */
-      if (cbor_float_get_width(item1) != cbor_float_get_width(item2)) {
-        return false;
-      }
-      if (cbor_float_ctrl_is_ctrl(item1)) {
+      cbor_float_width width = meta1->float_ctrl_metadata.width;
+      if (width != meta2->float_ctrl_metadata.width) return false;
+      if (width == CBOR_FLOAT_0) {
         /* Simple/ctrl values: compare control byte */
-        return cbor_ctrl_value(item1) == cbor_ctrl_value(item2);
+        return meta1->float_ctrl_metadata.ctrl ==
+               meta2->float_ctrl_metadata.ctrl;
+      }
+      /*
+       * Floats: bitwise comparison of the stored representation. This treats
+       * distinct NaN payloads as distinct values, consistent with structural
+       * equality. Widths CBOR_FLOAT_16 and CBOR_FLOAT_32 are both backed by
+       * 4 bytes (C float); CBOR_FLOAT_64 is backed by 8 bytes (C double).
+       */
+      return memcmp(item1->data, item2->data, width == CBOR_FLOAT_64 ? 8 : 4) ==
+             0;
+    }
+
+    default:  // LCOV_EXCL_START
+      _CBOR_UNREACHABLE;
+      return false;  // LCOV_EXCL_STOP
+  }
+}
+
+struct _cbor_eq_frame {
+  const cbor_item_t* a;
+  const cbor_item_t* b;
+  size_t idx;
+};
+
+bool cbor_structurally_equal(const cbor_item_t* item1,
+                             const cbor_item_t* item2) {
+  CBOR_ASSERT(item1 != NULL);
+  CBOR_ASSERT(item2 != NULL);
+
+  // Containers with children left to compare after the current one
+  struct _cbor_eq_frame inline_frames[_CBOR_WALKER_INLINE_STACK_SIZE];
+  struct _cbor_eq_frame* frames = inline_frames;
+  size_t capacity = _CBOR_WALKER_INLINE_STACK_SIZE;
+  size_t depth = 0;
+  // The containers being compared, and the next child to look at
+  struct _cbor_eq_frame top = {.a = NULL, .b = NULL, .idx = 0};
+  size_t child_count = 0;
+
+  bool equal = false;
+  const cbor_item_t* a = item1;
+  const cbor_item_t* b = item2;
+
+  for (;;) {
+    while (a != b && a->type == CBOR_TYPE_TAG && b->type == CBOR_TYPE_TAG) {
+      if (a->metadata.tag_metadata.value != b->metadata.tag_metadata.value) {
+        goto done;
+      }
+      a = a->metadata.tag_metadata.tagged_item;
+      b = b->metadata.tag_metadata.tagged_item;
+      // Two tags with no item set are equal, and a == b then
+      if (a != b && (a == NULL || b == NULL)) goto done;
+    }
+
+    if (a != b) {
+      if (a->type != b->type) goto done;
+      if (!_cbor_is_container(a)) {
+        if (!_cbor_leaf_structurally_equal(a, b)) goto done;
       } else {
-        /*
-         * Floats: bitwise comparison of the stored representation. This treats
-         * distinct NaN payloads as distinct values, consistent with structural
-         * equality. Widths CBOR_FLOAT_16 and CBOR_FLOAT_32 are both backed by
-         * 4 bytes (C float); CBOR_FLOAT_64 is backed by 8 bytes (C double).
-         */
-        size_t sz = (cbor_float_get_width(item1) == CBOR_FLOAT_64) ? 8 : 4;
-        return memcmp(item1->data, item2->data, sz) == 0;
+        size_t new_child_count = _cbor_container_child_count(a);
+        if (_cbor_container_is_definite(a) != _cbor_container_is_definite(b) ||
+            new_child_count != _cbor_container_child_count(b)) {
+          goto done;
+        }
+        if (new_child_count == 1) {
+          // Like a tag, there is nothing to come back to
+          a = _cbor_container_children(a)[0];
+          b = _cbor_container_children(b)[0];
+          continue;
+        }
+        if (new_child_count > 0) {
+          // Nothing to come back to after the last child
+          bool push = top.idx < child_count;
+          if (push && depth == capacity) {
+            struct _cbor_eq_frame* grown = _cbor_grow_inline_stack(
+                frames, inline_frames, sizeof(struct _cbor_eq_frame), depth,
+                &capacity);
+            if (grown == NULL) {
+              // There is no way to report an allocation failure, and returning
+              // false would be wrong. Recurse instead: the call starts with an
+              // empty inline stack, so this uses one C frame per
+              // `_CBOR_WALKER_INLINE_STACK_SIZE` levels.
+              if (!cbor_structurally_equal(a, b)) goto done;
+              goto next_child;
+            }
+            frames = grown;
+          }
+          if (push) frames[depth++] = top;
+          top = (struct _cbor_eq_frame){.a = a, .b = b, .idx = 0};
+          child_count = new_child_count;
+        }
       }
     }
+
+  next_child:
+    if (top.idx == child_count) {
+      if (depth == 0) {
+        equal = true;
+        goto done;
+      }
+      // Only containers with children left are pushed
+      top = frames[--depth];
+      child_count = _cbor_container_child_count(top.a);
+    }
+    a = _cbor_container_children(top.a)[top.idx];
+    b = _cbor_container_children(top.b)[top.idx];
+    top.idx++;
   }
-  /* Unreachable: all enum values are handled above */
-  return false; /* LCOV_EXCL_LINE */
+
+done:
+  if (frames != inline_frames) {
+    _cbor_free(frames);
+  }
+  return equal;
 }
