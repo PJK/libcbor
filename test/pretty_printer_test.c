@@ -255,7 +255,7 @@ static void test_floats(void** _state _CBOR_UNUSED) {
       cbor_array_push(item, cbor_move(cbor_build_ctrl(CBOR_CTRL_UNDEF))));
   assert_true(
       cbor_array_push(item, cbor_move(cbor_build_ctrl(CBOR_CTRL_NULL))));
-  assert_true(cbor_array_push(item, cbor_move(cbor_build_ctrl(24))));
+  assert_true(cbor_array_push(item, cbor_move(cbor_build_ctrl(32))));
   assert_true(cbor_array_push(item, cbor_move(cbor_build_float4(3.14f))));
   assert_describe_result(
       item,
@@ -263,7 +263,7 @@ static void test_floats(void** _state _CBOR_UNUSED) {
       "    [CBOR_TYPE_FLOAT_CTRL] Bool: true\n"
       "    [CBOR_TYPE_FLOAT_CTRL] Undefined\n"
       "    [CBOR_TYPE_FLOAT_CTRL] Null\n"
-      "    [CBOR_TYPE_FLOAT_CTRL] Simple value: 24\n"
+      "    [CBOR_TYPE_FLOAT_CTRL] Simple value: 32\n"
       "    [CBOR_TYPE_FLOAT_CTRL] Width: 4B, Value: 3.140000\n");
   cbor_decref(&item);
 }

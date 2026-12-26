@@ -248,6 +248,29 @@ static void test_reserved_simple_value(void** _state _CBOR_UNUSED) {
   assert_true(res.error.code == CBOR_ERR_MALFORMATED);
 }
 
+static void test_set_ctrl(void** _state _CBOR_UNUSED) {
+  float_ctrl = cbor_new_ctrl();
+  assert_non_null(float_ctrl);
+  for (int value = 0; value <= UINT8_MAX; value++) {
+    assert_true(cbor_set_ctrl(float_ctrl, CBOR_CTRL_UNDEF));
+    if (value >= 24 && value <= 31) {
+      assert_false(cbor_set_ctrl(float_ctrl, (uint8_t)value));
+      assert_true(cbor_is_undef(float_ctrl));
+    } else {
+      assert_true(cbor_set_ctrl(float_ctrl, (uint8_t)value));
+      assert_int_equal(cbor_ctrl_value(float_ctrl), value);
+    }
+  }
+  cbor_decref(&float_ctrl);
+  assert_null(float_ctrl);
+}
+
+static void test_build_reserved_ctrl(void** _state _CBOR_UNUSED) {
+  for (uint8_t value = 24; value <= 31; value++) {
+    assert_null(cbor_build_ctrl(value));
+  }
+}
+
 unsigned char bool_data[] = {0xF4, 0xF5};
 
 static void test_bool(void** _state _CBOR_UNUSED) {
@@ -316,6 +339,8 @@ int main(void) {
       cmocka_unit_test(test_simple_values),
       cmocka_unit_test(test_simple_value_alloc_failure),
       cmocka_unit_test(test_reserved_simple_value),
+      cmocka_unit_test(test_set_ctrl),
+      cmocka_unit_test(test_build_reserved_ctrl),
       cmocka_unit_test(test_bool),
       cmocka_unit_test(test_float_ctrl_creation),
       cmocka_unit_test(test_ctrl_on_float),

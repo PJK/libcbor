@@ -242,10 +242,10 @@ size_t cbor_encode_ctrl(uint8_t value, unsigned char* buffer,
     }
     return 0;
   }
-  if (value >= 32 && buffer_size >= 2) {
-    buffer[0] = 0xF8;
-    buffer[1] = value;
-    return 2;
+  if (_cbor_is_reserved_simple_value(value) || buffer_size < 2) {
+    return 0;
   }
-  return 0;
+  buffer[0] = 0xF8;
+  buffer[1] = value;
+  return 2;
 }

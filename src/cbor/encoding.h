@@ -21,8 +21,11 @@ extern "C" {
  *
  * They serialize the `value` into one or more bytes and write the bytes to the
  * output `buffer` and return either the number of bytes written, or 0 if the
- * `buffer_size` was too small to small to fit the serialized value (in which
- * case it is not modified).
+ * `buffer_size` was too small to fit the serialized value (in which case it is
+ * not modified).
+ *
+ * cbor_encode_ctrl also returns 0 for values that cannot be encoded, regardless
+ * of the `buffer_size`.
  */
 
 _CBOR_NODISCARD CBOR_EXPORT size_t cbor_encode_uint8(uint8_t, unsigned char*,
@@ -154,10 +157,19 @@ _CBOR_NODISCARD CBOR_EXPORT size_t cbor_encode_break(unsigned char*, size_t);
  * Simple values 24 to 31 are reserved by [RFC 8949 Section
  * 3.3](https://www.rfc-editor.org/rfc/rfc8949#section-3.3) and have no
  * well-formed encoding. Nothing is written for them and the result is 0 even
- * when the buffer is large enough.
+ * when the buffer is large enough, so clients that retry with a larger buffer
+ * must check for them first.
+ *
+ * @param value The simple value to encode
+ * @param[out] buffer Buffer to encode to
+ * @param buffer_size Size of the \p buffer
+ * @return Number of bytes written
+ * @return 0 if the \p buffer_size doesn't fit the result, or if \p value is
+ * reserved
  */
-_CBOR_NODISCARD CBOR_EXPORT size_t cbor_encode_ctrl(uint8_t, unsigned char*,
-                                                    size_t);
+_CBOR_NODISCARD CBOR_EXPORT size_t cbor_encode_ctrl(uint8_t value,
+                                                    unsigned char* buffer,
+                                                    size_t buffer_size);
 
 #ifdef __cplusplus
 }

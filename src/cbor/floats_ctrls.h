@@ -150,11 +150,13 @@ _CBOR_NODISCARD CBOR_EXPORT cbor_item_t* cbor_build_bool(bool value);
 /** Assign a control value
  *
  * @param item A ctrl item
- * @param value The simple value to assign. Any value in the range 0 to 255 is
- * accepted, but 24 to 31 are reserved by RFC 8949 and have no well-formed
- * encoding; serializing the resulting item fails (see #cbor_encode_ctrl)
+ * @param value The simple value to assign, 0 to 23 or 32 to 255. Values 24 to
+ * 31 are reserved by RFC 8949 and have no well-formed encoding.
+ * @return `true` on success, `false` if \p value is reserved, in which case the
+ * item is left unchanged
  */
-CBOR_EXPORT void cbor_set_ctrl(cbor_item_t* item, uint8_t value);
+_CBOR_NODISCARD CBOR_EXPORT bool cbor_set_ctrl(cbor_item_t* item,
+                                               uint8_t value);
 
 /** Assign a boolean value to a boolean ctrl item
  *
@@ -220,12 +222,11 @@ _CBOR_NODISCARD CBOR_EXPORT cbor_item_t* cbor_build_float8(double value);
 
 /** Constructs a ctrl item
  *
- * @param value the value to use. Any simple value in the range 0 to 255 is
- * accepted, but 24 to 31 are reserved by RFC 8949 and have no well-formed
- * encoding; serializing the resulting item fails (see #cbor_encode_ctrl)
+ * @param value The simple value to use, 0 to 23 or 32 to 255. Values 24 to 31
+ * are reserved by RFC 8949 and have no well-formed encoding.
  * @return Reference to the new ctrl item. The item's reference count is
  * initialized to one and must be released using `cbor_decref`.
- * @return `NULL` if memory allocation fails
+ * @return `NULL` if \p value is reserved or memory allocation fails
  */
 _CBOR_NODISCARD CBOR_EXPORT cbor_item_t* cbor_build_ctrl(uint8_t value);
 

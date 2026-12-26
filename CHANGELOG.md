@@ -5,8 +5,10 @@ Template:
 Next
 ---------------------
 
-- BREAKING: [Reject reserved simple values 24 to 31 in `cbor_encode_ctrl` and serialization](https://github.com/PJK/libcbor/pull/505) (by [sage-mode-hunter](https://github.com/sage-mode-hunter))
-  - Per RFC 8949 Section 3.3, `cbor_encode_ctrl`, `cbor_serialized_size`, and `cbor_serialize*` now return 0 instead of emitting ill-formed `0xF8 0x18`–`0xF8 0x1F` bytes; values 0 to 23 and 32 to 255 are unaffected
+- BREAKING: [Reject reserved simple values 24 to 31, which have no well-formed encoding, in `cbor_encode_ctrl`, `cbor_build_ctrl`, and `cbor_set_ctrl`](https://github.com/PJK/libcbor/pull/505) (by [sage-mode-hunter](https://github.com/sage-mode-hunter))
+  - `cbor_encode_ctrl` now returns 0 for them even if the buffer is large enough. Clients that retry with a larger buffer on 0 must check the value first
+  - `cbor_build_ctrl` now returns `NULL` for them. Check the result before using it if the value comes from an untrusted source
+  - `cbor_set_ctrl` now returns `bool` instead of `void`: `false` for them, leaving the item unchanged
 - [Make `cbor_copy`, `cbor_copy_definite`, `cbor_serialize*`, `cbor_serialized_size`, `cbor_structurally_equal`, and `cbor_describe` iterative, so that deeply nested items no longer overflow small native stacks](https://github.com/PJK/libcbor/pull/507) (reported by [ApexBound-tech](https://github.com/ApexBound-tech) in [#506](https://github.com/PJK/libcbor/issues/506))
   - `cbor_serialize*`, `cbor_serialized_size`, `cbor_structurally_equal`, and `cbor_describe` now allocate a temporary buffer for deeply nested items. If that fails, they fall back to recursion, which uses less stack than before but still grows with the depth
   - `cbor_copy` and `cbor_copy_definite` are also faster, especially for text strings
