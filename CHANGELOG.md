@@ -5,7 +5,7 @@ Template:
 Next
 ---------------------
 
-- BREAKING: [Reject reserved simple values 24 to 31, which have no well-formed encoding, in `cbor_encode_ctrl`, `cbor_build_ctrl`, and `cbor_set_ctrl`](https://github.com/PJK/libcbor/pull/505) (by [sage-mode-hunter](https://github.com/sage-mode-hunter))
+- BREAKING: [Reject reserved simple values 24 to 31, which have no well-formed encoding, in `cbor_encode_ctrl`, `cbor_build_ctrl`, and `cbor_set_ctrl`](https://github.com/PJK/libcbor/pull/509) (based on [#505](https://github.com/PJK/libcbor/pull/505) by [sage-mode-hunter](https://github.com/sage-mode-hunter))
   - `cbor_encode_ctrl` now returns 0 for them even if the buffer is large enough. Clients that retry with a larger buffer on 0 must check the value first
   - `cbor_build_ctrl` now returns `NULL` for them. Check the result before using it if the value comes from an untrusted source
   - `cbor_set_ctrl` now returns `bool` instead of `void`: `false` for them, leaving the item unchanged
