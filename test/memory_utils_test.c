@@ -6,6 +6,7 @@
 #include "cbor/internal/memory_utils.h"
 #include <string.h>
 #include "assertions.h"
+#include "test_allocator.h"
 
 static void test_safe_multiply(void** _state _CBOR_UNUSED) {
   assert_true(_cbor_safe_to_multiply(1, 1));
@@ -77,6 +78,61 @@ static void test_grown_capacity(void** _state _CBOR_UNUSED) {
   }
 }
 
+#ifndef CBOR_TEST_SHARED_LIB
+static void test_grow_inline_stack(void** _state _CBOR_UNUSED) {
+  int inline_buf[4] = {10, 20, 30, 40};
+  int* data = inline_buf;
+  size_t capacity = 4;
+
+  // Allocation failure during inline-to-heap spill leaves state unchanged.
+  WITH_FAILING_MALLOC({
+    assert_null(
+        _cbor_grow_inline_stack(data, inline_buf, sizeof(int), 4, &capacity));
+  });
+  assert_size_equal(capacity, 4);
+
+  // Spill from inline buffer to heap preserves elements.
+  int* grown =
+      _cbor_grow_inline_stack(data, inline_buf, sizeof(int), 4, &capacity);
+  assert_non_null(grown);
+  assert_ptr_not_equal(grown, inline_buf);
+  assert_true(capacity > 4);
+  for (int i = 0; i < 4; i++) {
+    assert_int_equal(grown[i], inline_buf[i]);
+  }
+  data = grown;
+
+  // Reallocation failure during heap-to-heap growth leaves buffer & capacity
+  // intact.
+  size_t prev_capacity = capacity;
+  WITH_MOCK_MALLOC(
+      {
+        assert_null(_cbor_grow_inline_stack(data, inline_buf, sizeof(int), 4,
+                                            &capacity));
+      },
+      1, REALLOC_FAIL);
+  assert_size_equal(capacity, prev_capacity);
+  assert_int_equal(data[3], 40);
+
+  // Grow heap buffer further.
+  grown = _cbor_grow_inline_stack(data, inline_buf, sizeof(int), 4, &capacity);
+  assert_non_null(grown);
+  assert_true(capacity > prev_capacity);
+  assert_int_equal(grown[0], 10);
+  assert_int_equal(grown[3], 40);
+  data = grown;
+
+  // Already at maximum element capacity returns NULL without modifying
+  // capacity.
+  size_t at_limit = SIZE_MAX / sizeof(int);
+  assert_null(
+      _cbor_grow_inline_stack(data, inline_buf, sizeof(int), 4, &at_limit));
+  assert_size_equal(at_limit, SIZE_MAX / sizeof(int));
+
+  _cbor_free(data);
+}
+#endif
+
 int main(void) {
   const struct CMUnitTest tests[] = {
       cmocka_unit_test(test_safe_multiply),
@@ -85,6 +141,9 @@ int main(void) {
       cmocka_unit_test(test_realloc_multiple),
       cmocka_unit_test(test_alloc_multiple),
       cmocka_unit_test(test_grown_capacity),
+#ifndef CBOR_TEST_SHARED_LIB
+      cmocka_unit_test(test_grow_inline_stack),
+#endif
   };
   return cmocka_run_group_tests(tests, NULL, NULL);
 }

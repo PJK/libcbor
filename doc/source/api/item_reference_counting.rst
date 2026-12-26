@@ -169,7 +169,7 @@ containers (forming a directed acyclic graph); :func:`cbor_decref` decrements
 each incoming edge independently and :func:`cbor_copy` deep-copies the graph
 into an unshared tree. **Reference cycles** (such as pushing an array into
 itself, directly or indirectly) are *not* supported: cyclic items will never
-reach a reference count of zero and will cause unbounded recursion in
+reach a reference count of zero and will cause infinite traversal in
 tree-walking routines (:func:`cbor_serialize`, :func:`cbor_copy`,
 :func:`cbor_structurally_equal`, ``cbor_describe``).
 

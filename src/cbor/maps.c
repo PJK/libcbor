@@ -120,11 +120,10 @@ bool _cbor_map_add_value(cbor_item_t* item, cbor_item_t* value) {
   CBOR_ASSERT(cbor_map_size(item) > 0);
   CBOR_ASSERT(cbor_map_handle(item)[cbor_map_size(item) - 1].value == NULL);
   cbor_incref(value);
-  cbor_map_handle(item)[
-      /* Move one back since we are assuming _add_key (which increased the ptr)
-       * was the previous operation on this object */
-      item->metadata.map_metadata.end_ptr - 1]
-      .value = value;
+  struct cbor_pair* data = (struct cbor_pair*)item->data;
+  /* Move one back since we are assuming _add_key (which increased the ptr) was
+   * the previous operation on this object */
+  data[item->metadata.map_metadata.end_ptr - 1].value = value;
   return true;
 }
 

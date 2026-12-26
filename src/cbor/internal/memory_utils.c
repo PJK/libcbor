@@ -72,3 +72,30 @@ void* _cbor_realloc_multiple(void* pointer, size_t item_size,
     return NULL;
   }
 }
+
+void* _cbor_grow_inline_stack(void* data, const void* inline_buf,
+                              size_t elem_size, size_t count,
+                              size_t* capacity) {
+  CBOR_ASSERT(elem_size > 0);
+  size_t new_capacity = _cbor_grown_capacity(*capacity, SIZE_MAX / elem_size);
+  if (new_capacity == 0) {
+    return NULL;
+  }
+  void* new_data;
+  if (data == inline_buf) {
+    new_data = _cbor_alloc_multiple(elem_size, new_capacity);
+    if (new_data == NULL) {
+      return NULL;
+    }
+    if (count > 0) {
+      memcpy(new_data, inline_buf, count * elem_size);
+    }
+  } else {
+    new_data = _cbor_realloc_multiple(data, elem_size, new_capacity);
+    if (new_data == NULL) {
+      return NULL;
+    }
+  }
+  *capacity = new_capacity;
+  return new_data;
+}

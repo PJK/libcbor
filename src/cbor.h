@@ -54,9 +54,9 @@ _CBOR_NODISCARD CBOR_EXPORT cbor_item_t* cbor_load(
 /** Take a deep copy of an item
  *
  * All items this item points to (array and map members, string chunks, tagged
- * items) will be copied recursively using #cbor_copy. The new item doesn't
- * alias or point to any items from the original \p item. All the reference
- * counts in the new structure are set to one.
+ * items) are deep-copied iteratively. The new item doesn't alias or point to
+ * any items from the original \p item. All the reference counts in the new
+ * structure are set to one.
  *
  * @param item item to copy. Its reference count is not modified.
  * @return Reference to the new item. The item's reference count is initialized
@@ -81,7 +81,10 @@ _CBOR_NODISCARD CBOR_EXPORT cbor_item_t* cbor_copy_definite(cbor_item_t* item);
 
 /** Pretty-print an item to a stream for debugging
  *
- * Traverses \p item recursively without modifying any reference counts.
+ * Traverses \p item iteratively without modifying any reference counts.
+ * Allocates a temporary buffer if \p item is deeply nested. If that fails, it
+ * falls back to recursion, which uses native stack space proportional to the
+ * nesting depth.
  *
  * Byte string data is printed as hexadecimal. Text string data is printed as
  * it is, except that the C0 control characters and `DEL` are escaped as a
