@@ -178,9 +178,9 @@ libcbor's decoders as designed.
    :func:`cbor_structurally_equal`, and ``cbor_describe`` — also walk trees
    iteratively, using a small inline stack buffer that spills to the heap when
    needed. If that allocation fails, they fall back to recursion and use native
-   stack space proportional to the tree's depth (tens of kilobytes at 2048
-   levels). Keep this in mind when combining a capping allocator with small
-   thread stacks.
+   stack space proportional to the tree's depth (up to about 100 KB at 2048
+   levels on 64-bit platforms). Keep this in mind when combining a capping
+   allocator with small thread stacks.
 
    Recursive client code traversing decoded trees still uses native
    call-stack frames proportional to the tree's depth; applications with

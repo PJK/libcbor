@@ -4,7 +4,6 @@
  */
 
 #include <stdbool.h>
-#include <stdint.h>
 #include <string.h>
 
 #include "cbor.h"
@@ -130,10 +129,13 @@ error:
 static cbor_item_t* _cbor_copy_scalar(const cbor_item_t* item) {
   size_t data_size = 0;
   if (item->type != CBOR_TYPE_FLOAT_CTRL) {
+    CBOR_ASSERT(item->metadata.int_metadata.width <= CBOR_INT_64);
     data_size = (size_t)1 << item->metadata.int_metadata.width;
   } else if (item->metadata.float_ctrl_metadata.width == CBOR_FLOAT_64) {
     data_size = 8;
   } else if (item->metadata.float_ctrl_metadata.width != CBOR_FLOAT_0) {
+    CBOR_ASSERT(item->metadata.float_ctrl_metadata.width == CBOR_FLOAT_16 ||
+                item->metadata.float_ctrl_metadata.width == CBOR_FLOAT_32);
     data_size = 4;  // Half-precision floats are stored as `float`
   }
 
@@ -154,9 +156,7 @@ static cbor_item_t* _cbor_copy_definite_string(const cbor_item_t* item) {
   CBOR_ASSERT(item->type == CBOR_TYPE_BYTESTRING
                   ? cbor_bytestring_is_definite(item)
                   : cbor_string_is_definite(item));
-  const size_t length = item->type == CBOR_TYPE_BYTESTRING
-                            ? item->metadata.bytestring_metadata.length
-                            : item->metadata.string_metadata.length;
+  const size_t length = _cbor_definite_string_length(item);
   cbor_item_t* res = _cbor_malloc(sizeof(cbor_item_t));
   if (res == NULL) return NULL;
   // The metadata includes the codepoint count, so there is no need to decode
@@ -211,8 +211,7 @@ static cbor_item_t* _cbor_join_chunks(const cbor_item_t* item) {
 
   size_t total_length = 0;
   for (size_t i = 0; i < data->chunk_count; i++) {
-    size_t chunk_length = is_bytes ? cbor_bytestring_length(data->chunks[i])
-                                   : cbor_string_length(data->chunks[i]);
+    size_t chunk_length = _cbor_definite_string_length(data->chunks[i]);
     if (!_cbor_safe_to_add(total_length, chunk_length)) {
       return NULL;
     }
@@ -232,8 +231,7 @@ static cbor_item_t* _cbor_join_chunks(const cbor_item_t* item) {
   size_t offset = 0;
   for (size_t i = 0; i < data->chunk_count; i++) {
     const cbor_item_t* chunk = data->chunks[i];
-    size_t chunk_length =
-        is_bytes ? cbor_bytestring_length(chunk) : cbor_string_length(chunk);
+    size_t chunk_length = _cbor_definite_string_length(chunk);
     // Empty chunks may have a NULL handle
     if (chunk_length > 0) {
       memcpy(combined_data + offset, chunk->data, chunk_length);
@@ -255,11 +253,12 @@ static cbor_item_t* _cbor_join_chunks(const cbor_item_t* item) {
   return res;
 }
 
-// Create an empty array or map with room for exactly the children of \p item
+// Create an empty array or map with room for all the children of \p item
 static cbor_item_t* _cbor_copy_empty_container(const cbor_item_t* item,
                                                bool make_definite) {
   const bool is_map = item->type == CBOR_TYPE_MAP;
-  const size_t size = is_map ? cbor_map_size(item) : cbor_array_size(item);
+  const size_t size = is_map ? item->metadata.map_metadata.end_ptr
+                             : item->metadata.array_metadata.end_ptr;
   if (make_definite || _cbor_container_is_definite(item)) {
     return is_map ? cbor_new_definite_map(size) : cbor_new_definite_array(size);
   }
@@ -311,17 +310,13 @@ static cbor_item_t* _cbor_copy_node(const cbor_item_t* item,
   }
 }
 
-#if SIZE_MAX < UINTPTR_MAX
-#error "cbor_copy stores pointers in cbor_item_t.refcount, a size_t"
-#endif
-
 // An array or map being copied
 struct _cbor_copy_cursor {
   const cbor_item_t* src;
   cbor_item_t* dst;
   bool is_map;
   // Index of the next child to copy, and the number of children. A map has two
-  // per pair, see _cbor_container_child
+  // per pair, see _cbor_container_children
   size_t idx;
   size_t child_count;
 };
@@ -338,9 +333,7 @@ static inline struct _cbor_copy_cursor _cbor_copy_start(const cbor_item_t* src,
 
 // Slot in the copy for the child at `idx`
 static inline cbor_item_t** _cbor_copy_slot(const struct _cbor_copy_cursor* c) {
-  if (!c->is_map) return &((cbor_item_t**)c->dst->data)[c->idx];
-  struct cbor_pair* pair = &((struct cbor_pair*)c->dst->data)[c->idx / 2];
-  return c->idx % 2 == 0 ? &pair->key : &pair->value;
+  return &_cbor_container_children(c->dst)[c->idx];
 }
 
 // Append the next child to the copy, which takes over the only reference to it
@@ -358,35 +351,48 @@ static inline void _cbor_copy_attach(struct _cbor_copy_cursor* c,
 
 // Suspend a container that has children left to copy, in order to copy a nested
 // one first. The state is stored in the unfinished copy, as nothing else can
-// refer to it yet: `refcount` holds the source, `allocated` the index, and the
-// slot for the next child the previously suspended container.
+// refer to it yet:
+// - The slot for the next child holds the previously suspended container. There
+//   always is one, see _cbor_copy_empty_container.
+// - `refcount` holds the index of the next child.
+// - The metadata is replaced by that of a tag, which has room for the source
+//   and for the allocated size.
 static inline void _cbor_copy_suspend(const struct _cbor_copy_cursor* c,
                                       cbor_item_t** suspended) {
   CBOR_ASSERT(c->idx < c->child_count);
+  cbor_item_t* dst = c->dst;
   *_cbor_copy_slot(c) = *suspended;
-  c->dst->refcount = (size_t)(uintptr_t)c->src;
-  if (c->is_map) {
-    c->dst->metadata.map_metadata.allocated = c->idx;
-  } else {
-    c->dst->metadata.array_metadata.allocated = c->idx;
-  }
-  *suspended = c->dst;
+  const size_t allocated = c->is_map ? dst->metadata.map_metadata.allocated
+                                     : dst->metadata.array_metadata.allocated;
+  dst->metadata.tag_metadata = (struct _cbor_tag_metadata){
+      .tagged_item = (cbor_item_t*)c->src, .value = allocated};
+  dst->refcount = c->idx;
+  *suspended = dst;
 }
 
 // Continue with the most recently suspended container, and make it valid again
 static inline struct _cbor_copy_cursor _cbor_copy_resume(
-    cbor_item_t** suspended) {
+    cbor_item_t** suspended, bool make_definite) {
   cbor_item_t* dst = *suspended;
   struct _cbor_copy_cursor c =
-      _cbor_copy_start((const cbor_item_t*)(uintptr_t)dst->refcount, dst);
+      _cbor_copy_start(dst->metadata.tag_metadata.tagged_item, dst);
+  c.idx = dst->refcount;
   dst->refcount = 1;
+
+  const size_t allocated = (size_t)dst->metadata.tag_metadata.value;
+  const _cbor_dst_metadata type =
+      make_definite || _cbor_container_is_definite(c.src)
+          ? _CBOR_METADATA_DEFINITE
+          : _CBOR_METADATA_INDEFINITE;
   if (c.is_map) {
-    c.idx = dst->metadata.map_metadata.allocated;
-    dst->metadata.map_metadata.allocated = c.child_count / 2;
+    // Includes the last pair if only its key is copied
+    dst->metadata.map_metadata = (struct _cbor_map_metadata){
+        .allocated = allocated, .end_ptr = (c.idx + 1) / 2, .type = type};
   } else {
-    c.idx = dst->metadata.array_metadata.allocated;
-    dst->metadata.array_metadata.allocated = c.child_count;
+    dst->metadata.array_metadata = (struct _cbor_array_metadata){
+        .allocated = allocated, .end_ptr = c.idx, .type = type};
   }
+
   cbor_item_t** slot = _cbor_copy_slot(&c);
   *suspended = *slot;
   *slot = NULL;
@@ -434,13 +440,13 @@ static cbor_item_t* _cbor_copy_iter(const cbor_item_t* item,
 
     if (top.idx == top.child_count) {
       if (suspended == NULL) return root;
-      top = _cbor_copy_resume(&suspended);
+      top = _cbor_copy_resume(&suspended, make_definite);
     }
-    cur = _cbor_container_child(top.src, top.is_map, top.idx);
+    cur = _cbor_container_children(top.src)[top.idx];
   }
 
   while (suspended != NULL) {
-    (void)_cbor_copy_resume(&suspended);
+    (void)_cbor_copy_resume(&suspended, make_definite);
   }
   if (root != NULL) cbor_decref(&root);  // Sets root to NULL
   return root;
@@ -531,10 +537,15 @@ struct _cbor_describe_frame {
 static void _cbor_nested_describe(const cbor_item_t* cur, FILE* out,
                                   int indent) {
   const int indent_offset = 4;
+  // Containers with children left to describe after the current one
   struct _cbor_describe_frame inline_frames[_CBOR_WALKER_INLINE_STACK_SIZE];
   struct _cbor_describe_frame* frames = inline_frames;
   size_t capacity = _CBOR_WALKER_INLINE_STACK_SIZE;
   size_t depth = 0;
+  // The container being described, and its next child
+  struct _cbor_describe_frame top = {.item = NULL, .idx = 0, .indent = 0};
+  size_t child_count = 0;
+  bool is_map = false;
 
   for (;;) {
     while (cur->type == CBOR_TYPE_TAG) {
@@ -550,6 +561,23 @@ static void _cbor_nested_describe(const cbor_item_t* cur, FILE* out,
 
     if (cur != NULL) {
       CBOR_ASSERT_VALID_TYPE(cur->type);
+      const bool descend =
+          _cbor_is_container(cur) && _cbor_container_child_count(cur) > 0;
+      // Nothing to come back to after the last child
+      const bool push = descend && top.idx < child_count;
+      if (push && depth == capacity) {
+        struct _cbor_describe_frame* grown = _cbor_grow_inline_stack(
+            frames, inline_frames, sizeof(struct _cbor_describe_frame), depth,
+            &capacity);
+        if (grown == NULL) {
+          // There is no way to report an allocation failure. Recurse instead,
+          // see cbor_structurally_equal.
+          _cbor_nested_describe(cur, out, indent);
+          goto next_child;
+        }
+        frames = grown;
+      }
+
       switch (cur->type) {
         case CBOR_TYPE_UINT: {
           _cbor_type_marquee(out, "CBOR_TYPE_UINT", indent);
@@ -603,37 +631,6 @@ static void _cbor_nested_describe(const cbor_item_t* cur, FILE* out,
           } else {
             fprintf(out, "Indefinite, Size: %zu, Contents:\n", size);
           }
-          if (size > 0) {
-            cbor_item_t** items = cbor_array_handle(cur);
-            int child_indent = _cbor_add_indent(indent, indent_offset);
-            if (size == 1) {
-              cur = items[0];
-              indent = child_indent;
-              continue;
-            }
-            if (depth == capacity) {
-              struct _cbor_describe_frame* grown = _cbor_grow_inline_stack(
-                  frames, inline_frames, sizeof(struct _cbor_describe_frame),
-                  depth, &capacity);
-              if (grown == NULL) {
-                // OOM recursive fallback: cbor_describe returns void and has no
-                // error channel, so rather than truncating output, recurse once
-                // per child. Each recursive call starts with a fresh inline
-                // stack of `_CBOR_WALKER_INLINE_STACK_SIZE` frames, bounding
-                // native recursion to 1 C frame per chunk of nesting levels.
-                for (size_t i = 0; i < size; i++) {
-                  _cbor_nested_describe(items[i], out, child_indent);
-                }
-                break;
-              }
-              frames = grown;
-            }
-            frames[depth++] = (struct _cbor_describe_frame){
-                .item = cur, .idx = 1, .indent = indent};
-            cur = items[0];
-            indent = child_indent;
-            continue;
-          }
           break;
         }
         case CBOR_TYPE_MAP: {
@@ -643,35 +640,6 @@ static void _cbor_nested_describe(const cbor_item_t* cur, FILE* out,
             fprintf(out, "Definite, Size: %zu, Contents:\n", size);
           } else {
             fprintf(out, "Indefinite, Size: %zu, Contents:\n", size);
-          }
-          // TODO: Label and group keys and values
-          if (size > 0) {
-            struct cbor_pair* pairs = cbor_map_handle(cur);
-            int entry_indent = _cbor_add_indent(indent, indent_offset);
-            int child_indent = _cbor_add_indent(entry_indent, indent_offset);
-            if (depth == capacity) {
-              struct _cbor_describe_frame* grown = _cbor_grow_inline_stack(
-                  frames, inline_frames, sizeof(struct _cbor_describe_frame),
-                  depth, &capacity);
-              if (grown == NULL) {
-                // OOM recursive fallback: same chunked-recursion strategy as
-                // arrays above so cbor_describe produces identical output even
-                // when heap spillover fails.
-                for (size_t i = 0; i < size; i++) {
-                  fprintf(out, "%*sMap entry %zu\n", entry_indent, " ", i);
-                  _cbor_nested_describe(pairs[i].key, out, child_indent);
-                  _cbor_nested_describe(pairs[i].value, out, child_indent);
-                }
-                break;
-              }
-              frames = grown;
-            }
-            frames[depth++] = (struct _cbor_describe_frame){
-                .item = cur, .idx = 1, .indent = indent};
-            fprintf(out, "%*sMap entry %zu\n", entry_indent, " ", (size_t)0);
-            cur = pairs[0].key;
-            indent = child_indent;
-            continue;
           }
           break;
         }
@@ -697,25 +665,33 @@ static void _cbor_nested_describe(const cbor_item_t* cur, FILE* out,
           _CBOR_UNREACHABLE;
           break;  // LCOV_EXCL_STOP
       }
+
+      if (descend) {
+        if (push) frames[depth++] = top;
+        top = (struct _cbor_describe_frame){
+            .item = cur, .idx = 0, .indent = indent};
+        child_count = _cbor_container_child_count(cur);
+        is_map = cur->type == CBOR_TYPE_MAP;
+      }
     }
 
-    if (depth == 0) {
-      break;
+  next_child:
+    if (top.idx == child_count) {
+      if (depth == 0) break;
+      // Only containers with children left are pushed
+      top = frames[--depth];
+      child_count = _cbor_container_child_count(top.item);
+      is_map = top.item->type == CBOR_TYPE_MAP;
     }
-    struct _cbor_describe_frame* top = &frames[depth - 1];
-    size_t idx = top->idx++;
-    const bool is_map = top->item->type == CBOR_TYPE_MAP;
-    cur = _cbor_container_child(top->item, is_map, idx);
-    indent = _cbor_add_indent(top->indent, indent_offset);
+    indent = _cbor_add_indent(top.indent, indent_offset);
     if (is_map) {
-      if ((idx & 1) == 0) {
-        fprintf(out, "%*sMap entry %zu\n", indent, " ", idx >> 1);
+      // TODO: Label and group keys and values
+      if (top.idx % 2 == 0) {
+        fprintf(out, "%*sMap entry %zu\n", indent, " ", top.idx / 2);
       }
       indent = _cbor_add_indent(indent, indent_offset);
     }
-    if (idx + 1 == _cbor_container_child_count(top->item)) {
-      depth--;
-    }
+    cur = _cbor_container_children(top.item)[top.idx++];
   }
 
   if (frames != inline_frames) {

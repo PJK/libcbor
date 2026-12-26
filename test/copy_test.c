@@ -784,8 +784,8 @@ static void test_bytestring_second_chunk_alloc_failure(
 
   WITH_MOCK_MALLOC({ assert_null(cbor_copy(item)); }, 6,
                    // New indef string, cbor_indefinite_string_data,
-                   // cbor_indefinite_string_data.chunks, chunk item, chunk data,
-                   // second chunk item
+                   // cbor_indefinite_string_data.chunks, chunk item, chunk
+                   // data, second chunk item
                    MALLOC, MALLOC, MALLOC, MALLOC, MALLOC, MALLOC_FAIL);
   assert_size_equal(cbor_refcount(item), 1);
 
@@ -834,8 +834,8 @@ static void test_string_second_chunk_alloc_failure(void** _state _CBOR_UNUSED) {
 
   WITH_MOCK_MALLOC({ assert_null(cbor_copy(item)); }, 6,
                    // New indef string, cbor_indefinite_string_data,
-                   // cbor_indefinite_string_data.chunks, chunk item, chunk data,
-                   // second chunk item
+                   // cbor_indefinite_string_data.chunks, chunk item, chunk
+                   // data, second chunk item
                    MALLOC, MALLOC, MALLOC, MALLOC, MALLOC, MALLOC_FAIL);
   assert_size_equal(cbor_refcount(item), 1);
 

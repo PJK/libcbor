@@ -9,10 +9,10 @@
 #include "cbor/common.h"
 
 /*
- * Uniform access to the children of arrays and maps for the iterative tree
- * walkers. The children of a map are its keys and values, interleaved. These
- * read the item directly: they run once per child, and calls to the exported
- * accessors cannot be inlined in shared builds.
+ * Uniform access to items for the iterative tree walkers. The children of a map
+ * are its keys and values, interleaved. These read the item directly: they run
+ * once per item, and calls to the exported accessors cannot be inlined in
+ * shared builds.
  */
 
 /** Is the item an array or a map? */
@@ -35,14 +35,21 @@ static inline size_t _cbor_container_child_count(const cbor_item_t* container) {
              : container->metadata.array_metadata.end_ptr;
 }
 
-/** Child of an array or map, without changing its reference count */
-static inline const cbor_item_t* _cbor_container_child(
-    const cbor_item_t* container, bool is_map, size_t idx) {
-  if (is_map) {
-    const struct cbor_pair* pairs = (const struct cbor_pair*)container->data;
-    return (idx & 1) == 0 ? pairs[idx >> 1].key : pairs[idx >> 1].value;
-  }
-  return ((cbor_item_t* const*)container->data)[idx];
+// Fails to compile unless pairs can be read as consecutive keys and values
+typedef char _cbor_pair_is_two_pointers
+    [sizeof(struct cbor_pair) == 2 * sizeof(cbor_item_t*) ? 1 : -1];
+
+/** Children of an array or map */
+static inline cbor_item_t** _cbor_container_children(
+    const cbor_item_t* container) {
+  return (cbor_item_t**)container->data;
+}
+
+/** Length of a definite byte or text string */
+static inline size_t _cbor_definite_string_length(const cbor_item_t* item) {
+  return item->type == CBOR_TYPE_BYTESTRING
+             ? item->metadata.bytestring_metadata.length
+             : item->metadata.string_metadata.length;
 }
 
 #endif  // LIBCBOR_WALKER_H

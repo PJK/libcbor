@@ -266,11 +266,8 @@ static bool _cbor_chunks_equal(const cbor_item_t* item1,
   for (size_t i = 0; i < data1->chunk_count; i++) {
     const cbor_item_t* chunk1 = data1->chunks[i];
     const cbor_item_t* chunk2 = data2->chunks[i];
-    bool is_bytes = item1->type == CBOR_TYPE_BYTESTRING;
-    size_t length =
-        is_bytes ? cbor_bytestring_length(chunk1) : cbor_string_length(chunk1);
-    if (length != (is_bytes ? cbor_bytestring_length(chunk2)
-                            : cbor_string_length(chunk2)) ||
+    size_t length = _cbor_definite_string_length(chunk1);
+    if (length != _cbor_definite_string_length(chunk2) ||
         !_cbor_payload_equal(chunk1, chunk2, length)) {
       return false;
     }
@@ -367,7 +364,6 @@ bool cbor_structurally_equal(const cbor_item_t* item1,
   // The containers being compared, and the next child to look at
   struct _cbor_eq_frame top = {.a = NULL, .b = NULL, .idx = 0};
   size_t child_count = 0;
-  bool is_map = false;
 
   bool equal = false;
   const cbor_item_t* a = item1;
@@ -394,6 +390,12 @@ bool cbor_structurally_equal(const cbor_item_t* item1,
             new_child_count != _cbor_container_child_count(b)) {
           goto done;
         }
+        if (new_child_count == 1) {
+          // Like a tag, there is nothing to come back to
+          a = _cbor_container_children(a)[0];
+          b = _cbor_container_children(b)[0];
+          continue;
+        }
         if (new_child_count > 0) {
           // Nothing to come back to after the last child
           bool push = top.idx < child_count;
@@ -414,7 +416,6 @@ bool cbor_structurally_equal(const cbor_item_t* item1,
           if (push) frames[depth++] = top;
           top = (struct _cbor_eq_frame){.a = a, .b = b, .idx = 0};
           child_count = new_child_count;
-          is_map = a->type == CBOR_TYPE_MAP;
         }
       }
     }
@@ -428,10 +429,9 @@ bool cbor_structurally_equal(const cbor_item_t* item1,
       // Only containers with children left are pushed
       top = frames[--depth];
       child_count = _cbor_container_child_count(top.a);
-      is_map = top.a->type == CBOR_TYPE_MAP;
     }
-    a = _cbor_container_child(top.a, is_map, top.idx);
-    b = _cbor_container_child(top.b, is_map, top.idx);
+    a = _cbor_container_children(top.a)[top.idx];
+    b = _cbor_container_children(top.b)[top.idx];
     top.idx++;
   }
 

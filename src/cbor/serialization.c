@@ -133,15 +133,19 @@ size_t cbor_serialized_size(const cbor_item_t* item) {
   CBOR_ASSERT(item != NULL);
   CBOR_ASSERT_VALID_TYPE(item->type);
 
-  if (item->type != CBOR_TYPE_ARRAY && item->type != CBOR_TYPE_MAP &&
-      item->type != CBOR_TYPE_TAG) {
+  if (!_cbor_is_container(item) && item->type != CBOR_TYPE_TAG) {
     return _cbor_leaf_serialized_size(item);
   }
 
+  // Containers with children left to measure after the current one
   struct _cbor_size_frame inline_frames[_CBOR_WALKER_INLINE_STACK_SIZE];
   struct _cbor_size_frame* frames = inline_frames;
   size_t capacity = _CBOR_WALKER_INLINE_STACK_SIZE;
   size_t depth = 0;
+  // The container being measured, and its next child
+  struct _cbor_size_frame top = {.item = NULL, .idx = 0};
+  size_t child_count = 0;
+
   size_t total = 0;
   const cbor_item_t* cur = item;
 
@@ -163,69 +167,57 @@ size_t cbor_serialized_size(const cbor_item_t* item) {
       CBOR_ASSERT_VALID_TYPE(cur->type);
     }
 
-    if (cur->type == CBOR_TYPE_ARRAY || cur->type == CBOR_TYPE_MAP) {
-      bool is_map = (cur->type == CBOR_TYPE_MAP);
-      size_t count = is_map ? cur->metadata.map_metadata.end_ptr
-                            : cur->metadata.array_metadata.end_ptr;
-      bool is_def =
-          is_map
-              ? (cur->metadata.map_metadata.type == _CBOR_METADATA_DEFINITE)
-              : (cur->metadata.array_metadata.type == _CBOR_METADATA_DEFINITE);
-      size_t header = is_def ? _cbor_encoded_header_size(count) : 2;
-      if (!_cbor_add_serialized_size(&total, header)) {
-        goto done;
-      }
-      size_t child_count = is_map ? count * 2 : count;
-      if (child_count > 0) {
-        if (child_count == 1) {
-          cur = _cbor_container_child(cur, is_map, 0);
-          continue;
-        }
-        if (depth == capacity) {
-          struct _cbor_size_frame* grown = _cbor_grow_inline_stack(
-              frames, inline_frames, sizeof(struct _cbor_size_frame), depth,
-              &capacity);
-          if (grown == NULL) {
-            // OOM recursive fallback: cbor_serialized_size returns 0 only on
-            // size_t overflow or an unset tag, not allocation failure. When
-            // heap spillover fails (e.g. under a tight capping allocator),
-            // recurse once per child so each recursive invocation gets a fresh
-            // `_CBOR_WALKER_INLINE_STACK_SIZE`-frame inline stack, bounding
-            // native recursion to 1 C frame per chunk of nesting levels.
-            for (size_t i = 0; i < child_count; i++) {
-              size_t child_size =
-                  cbor_serialized_size(_cbor_container_child(cur, is_map, i));
-              if (!_cbor_add_serialized_size(&total, child_size)) {
-                goto done;
-              }
-            }
-            goto pop_next;
-          }
-          frames = grown;
-        }
-        frames[depth++] = (struct _cbor_size_frame){.item = cur, .idx = 1};
-        cur = _cbor_container_child(cur, is_map, 0);
-        continue;
-      }
-    } else {
+    if (!_cbor_is_container(cur)) {
       if (!_cbor_add_serialized_size(&total, _cbor_leaf_serialized_size(cur))) {
         goto done;
       }
+    } else {
+      const size_t cur_child_count = _cbor_container_child_count(cur);
+      const size_t header_size =
+          _cbor_container_is_definite(cur)
+              ? _cbor_encoded_header_size(cur->type == CBOR_TYPE_MAP
+                                              ? cur_child_count / 2
+                                              : cur_child_count)
+              : 2;  // The start and break bytes
+      if (cur_child_count == 1) {
+        // Like a tag, there is nothing to come back to
+        if (!_cbor_add_serialized_size(&total, header_size)) goto done;
+        cur = _cbor_container_children(cur)[0];
+        continue;
+      }
+      // Nothing to come back to after the last child
+      const bool push = cur_child_count > 0 && top.idx < child_count;
+      if (push && depth == capacity) {
+        struct _cbor_size_frame* grown = _cbor_grow_inline_stack(
+            frames, inline_frames, sizeof(struct _cbor_size_frame), depth,
+            &capacity);
+        if (grown == NULL) {
+          // The result must not depend on allocations. Recurse instead, see
+          // cbor_structurally_equal.
+          if (!_cbor_add_serialized_size(&total, cbor_serialized_size(cur))) {
+            goto done;
+          }
+          goto next_child;
+        }
+        frames = grown;
+      }
+
+      if (!_cbor_add_serialized_size(&total, header_size)) goto done;
+      if (cur_child_count > 0) {
+        if (push) frames[depth++] = top;
+        top = (struct _cbor_size_frame){.item = cur, .idx = 0};
+        child_count = cur_child_count;
+      }
     }
 
-  pop_next:
-    if (depth == 0) {
-      break;
+  next_child:
+    if (top.idx == child_count) {
+      if (depth == 0) goto done;
+      // Only containers with children left are pushed
+      top = frames[--depth];
+      child_count = _cbor_container_child_count(top.item);
     }
-    struct _cbor_size_frame* top = &frames[depth - 1];
-    bool is_map = (top->item->type == CBOR_TYPE_MAP);
-    size_t child_count = is_map ? top->item->metadata.map_metadata.end_ptr * 2
-                                : top->item->metadata.array_metadata.end_ptr;
-    size_t idx = top->idx++;
-    cur = _cbor_container_child(top->item, is_map, idx);
-    if (idx + 1 == child_count) {
-      depth--;
-    }
+    cur = _cbor_container_children(top.item)[top.idx++];
   }
 
 done:
@@ -405,25 +397,49 @@ static inline size_t _cbor_serialize_float_ctrl_inline(const cbor_item_t* item,
 struct _cbor_ser_frame {
   const cbor_item_t* item;
   size_t idx;
+  // Break bytes to write after the last child: one if the container itself is
+  // indefinite, and those of the containers that it is the last child of
   size_t breaks;
 };
 
+// Write the first byte or bytes of an array or map
+static size_t _cbor_serialize_container_start(const cbor_item_t* item,
+                                              unsigned char* buffer,
+                                              size_t buffer_size) {
+  const bool is_definite = _cbor_container_is_definite(item);
+  if (item->type == CBOR_TYPE_MAP) {
+    return is_definite
+               ? cbor_encode_map_start(item->metadata.map_metadata.end_ptr,
+                                       buffer, buffer_size)
+               : cbor_encode_indef_map_start(buffer, buffer_size);
+  }
+  return is_definite
+             ? cbor_encode_array_start(item->metadata.array_metadata.end_ptr,
+                                       buffer, buffer_size)
+             : cbor_encode_indef_array_start(buffer, buffer_size);
+}
+
 static size_t _cbor_serialize_iter(const cbor_item_t* cur,
                                    unsigned char* buffer, size_t buffer_size) {
+  // Containers with children left to serialize after the current one
   struct _cbor_ser_frame inline_frames[_CBOR_WALKER_INLINE_STACK_SIZE];
   struct _cbor_ser_frame* frames = inline_frames;
   size_t capacity = _CBOR_WALKER_INLINE_STACK_SIZE;
   size_t depth = 0;
+  // The container being serialized, and its next child
+  struct _cbor_ser_frame top = {.item = NULL, .idx = 0, .breaks = 0};
+  size_t child_count = 0;
+
   size_t written = 0;
-  size_t pending_breaks = 0;
 
   for (;;) {
     CBOR_ASSERT(cur != NULL);
     CBOR_ASSERT_VALID_TYPE(cur->type);
 
+    size_t w;
     while (cur->type == CBOR_TYPE_TAG) {
-      size_t w = cbor_encode_tag(cur->metadata.tag_metadata.value,
-                                 buffer + written, buffer_size - written);
+      w = cbor_encode_tag(cur->metadata.tag_metadata.value, buffer + written,
+                          buffer_size - written);
       if (w == 0) goto fail;
       written += w;
       cur = cur->metadata.tag_metadata.tagged_item;
@@ -431,76 +447,56 @@ static size_t _cbor_serialize_iter(const cbor_item_t* cur,
       CBOR_ASSERT_VALID_TYPE(cur->type);
     }
 
-    if (cur->type == CBOR_TYPE_ARRAY || cur->type == CBOR_TYPE_MAP) {
-      bool is_map = (cur->type == CBOR_TYPE_MAP);
-      size_t count = is_map ? cur->metadata.map_metadata.end_ptr
-                            : cur->metadata.array_metadata.end_ptr;
-      bool is_def =
-          is_map
-              ? (cur->metadata.map_metadata.type == _CBOR_METADATA_DEFINITE)
-              : (cur->metadata.array_metadata.type == _CBOR_METADATA_DEFINITE);
-      size_t w;
-      if (is_map) {
-        w = is_def ? cbor_encode_map_start(count, buffer + written,
-                                           buffer_size - written)
-                   : cbor_encode_indef_map_start(buffer + written,
-                                                 buffer_size - written);
-      } else {
-        w = is_def ? cbor_encode_array_start(count, buffer + written,
-                                             buffer_size - written)
-                   : cbor_encode_indef_array_start(buffer + written,
-                                                   buffer_size - written);
+    if (_cbor_is_container(cur)) {
+      const size_t cur_child_count = _cbor_container_child_count(cur);
+      const bool cur_is_definite = _cbor_container_is_definite(cur);
+      if (cur_child_count == 1 && cur_is_definite) {
+        // Like a tag, there is nothing to come back to
+        w = cbor_encode_array_start(1, buffer + written, buffer_size - written);
+        if (w == 0) goto fail;
+        written += w;
+        cur = _cbor_container_children(cur)[0];
+        continue;
       }
+      // Nothing to come back to after the last child
+      const bool push = cur_child_count > 0 && top.idx < child_count;
+      if (push && depth == capacity) {
+        struct _cbor_ser_frame* grown = _cbor_grow_inline_stack(
+            frames, inline_frames, sizeof(struct _cbor_ser_frame), depth,
+            &capacity);
+        if (grown == NULL) {
+          // The result must not depend on allocations: cbor_serialize_alloc
+          // relies on it matching cbor_serialized_size. Recurse instead, see
+          // cbor_structurally_equal.
+          w = _cbor_serialize_iter(cur, buffer + written,
+                                   buffer_size - written);
+          if (w == 0) goto fail;
+          written += w;
+          goto next_child;
+        }
+        frames = grown;
+      }
+
+      w = _cbor_serialize_container_start(cur, buffer + written,
+                                          buffer_size - written);
       if (w == 0) goto fail;
       written += w;
 
-      size_t child_count = is_map ? count * 2 : count;
-      if (child_count > 0) {
-        if (child_count == 1) {
-          if (!is_def) {
-            pending_breaks++;
-          }
-          cur = _cbor_container_child(cur, is_map, 0);
-          continue;
+      const size_t cur_breaks = cur_is_definite ? 0 : 1;
+      if (cur_child_count > 0) {
+        if (push) {
+          frames[depth++] = top;
+          top.breaks = 0;
         }
-        if (depth == capacity) {
-          struct _cbor_ser_frame* grown = _cbor_grow_inline_stack(
-              frames, inline_frames, sizeof(struct _cbor_ser_frame), depth,
-              &capacity);
-          if (grown == NULL) {
-            // OOM recursive fallback: cbor_serialize* into a caller-provided
-            // buffer must not fail due to traversal-stack OOM (and
-            // cbor_serialize_alloc relies on written == serialized_size).
-            // Recursing once per child gives each call a fresh
-            // `_CBOR_WALKER_INLINE_STACK_SIZE`-frame inline stack (1 C call
-            // frame per chunk of nesting levels). `pending_breaks` still holds
-            // any enclosing tail breaks, which are emitted right after `cur`'s
-            // own break at `finish_node`.
-            for (size_t i = 0; i < child_count; i++) {
-              size_t child_w =
-                  _cbor_serialize_iter(_cbor_container_child(cur, is_map, i),
-                                       buffer + written, buffer_size - written);
-              if (child_w == 0) goto fail;
-              written += child_w;
-            }
-            if (!is_def) {
-              pending_breaks++;
-            }
-            goto finish_node;
-          }
-          frames = grown;
-        }
-        frames[depth++] = (struct _cbor_ser_frame){
-            .item = cur, .idx = 1, .breaks = pending_breaks};
-        pending_breaks = 0;
-        cur = _cbor_container_child(cur, is_map, 0);
-        continue;
-      }
-      if (!is_def) {
-        pending_breaks++;
+        top = (struct _cbor_ser_frame){
+            .item = cur, .idx = 0, .breaks = top.breaks + cur_breaks};
+        child_count = cur_child_count;
+      } else if (cur_breaks > 0) {
+        w = cbor_encode_break(buffer + written, buffer_size - written);
+        if (w == 0) goto fail;
+        written += w;
       }
     } else {
-      size_t w;
       switch (cur->type) {
         case CBOR_TYPE_UINT:
           w = _cbor_serialize_uint_inline(cur, buffer + written,
@@ -531,44 +527,28 @@ static size_t _cbor_serialize_iter(const cbor_item_t* cur,
       written += w;
     }
 
-  finish_node:
-    while (pending_breaks > 0) {
-      size_t break_w =
-          cbor_encode_break(buffer + written, buffer_size - written);
-      if (break_w == 0) goto fail;
-      written += break_w;
-      pending_breaks--;
+  next_child:
+    if (top.idx == child_count) {
+      for (; top.breaks > 0; top.breaks--) {
+        w = cbor_encode_break(buffer + written, buffer_size - written);
+        if (w == 0) goto fail;
+        written += w;
+      }
+      if (depth == 0) goto done;
+      // Only containers with children left are pushed
+      top = frames[--depth];
+      child_count = _cbor_container_child_count(top.item);
     }
-
-    if (depth == 0) {
-      break;
-    }
-    struct _cbor_ser_frame* top = &frames[depth - 1];
-    bool is_map = (top->item->type == CBOR_TYPE_MAP);
-    size_t child_count = is_map ? top->item->metadata.map_metadata.end_ptr * 2
-                                : top->item->metadata.array_metadata.end_ptr;
-    size_t idx = top->idx++;
-    cur = _cbor_container_child(top->item, is_map, idx);
-    if (idx + 1 == child_count) {
-      bool is_def = is_map ? (top->item->metadata.map_metadata.type ==
-                              _CBOR_METADATA_DEFINITE)
-                           : (top->item->metadata.array_metadata.type ==
-                              _CBOR_METADATA_DEFINITE);
-      pending_breaks = top->breaks + (is_def ? 0 : 1);
-      depth--;
-    }
+    cur = _cbor_container_children(top.item)[top.idx++];
   }
 
+fail:
+  written = 0;
+done:
   if (frames != inline_frames) {
     _cbor_free(frames);
   }
   return written;
-
-fail:
-  if (frames != inline_frames) {
-    _cbor_free(frames);
-  }
-  return 0;
 }
 
 size_t cbor_serialize(const cbor_item_t* item, unsigned char* buffer,

@@ -920,7 +920,11 @@ static void test_deep_walkers_on_small_stack(void** _state _CBOR_UNUSED) {
 #if CBOR_PRETTY_PRINTER
   // The size of the output is quadratic in the depth because of indentation
   args.tree = build_deep_mixed_tree(2500, 1);
+#ifdef _WIN32
+  args.out = fopen("NUL", "w");
+#else
   args.out = fopen("/dev/null", "w");
+#endif
   assert_non_null(args.out);
   run_on_small_stack(describe_on_small_stack, &args);
   fclose(args.out);
