@@ -28,8 +28,11 @@ cJSON* cbor_to_cjson(cbor_item_t* item) {
       if (cbor_string_is_definite(item)) {
         // cJSON only handles null-terminated string
         char* null_terminated_string = malloc(cbor_string_length(item) + 1);
-        memcpy(null_terminated_string, cbor_string_handle(item),
-               cbor_string_length(item));
+        // Empty strings may have a NULL handle
+        if (cbor_string_length(item) > 0) {
+          memcpy(null_terminated_string, cbor_string_handle(item),
+                 cbor_string_length(item));
+        }
         null_terminated_string[cbor_string_length(item)] = 0;
         cJSON* result = cJSON_CreateString(null_terminated_string);
         free(null_terminated_string);
@@ -55,8 +58,11 @@ cJSON* cbor_to_cjson(cbor_item_t* item) {
           size_t key_length = cbor_string_length(cbor_map_handle(item)[i].key);
           key = malloc(key_length + 1);
           if (!key) return NULL;
-          memcpy(key, cbor_string_handle(cbor_map_handle(item)[i].key),
-                 key_length);
+          // Empty strings may have a NULL handle
+          if (key_length > 0) {
+            memcpy(key, cbor_string_handle(cbor_map_handle(item)[i].key),
+                   key_length);
+          }
           key[key_length] = 0;
         } else {
           // Non-string key; generate a placeholder
