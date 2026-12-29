@@ -253,12 +253,16 @@ Make sure that ``CMAKE_INSTALL_PREFIX`` (if you provided it) was correct. Includ
     cc -I/usr/local/include hello_cbor.c -lcbor -o hello_cbor
 
 
-**cannot find -lcbor during linking**: Most likely the same problem as before. Include the installation directory in the
-linker shared path using ``-R``, e.g.:
+**cannot find -lcbor during linking**: Add the directory containing the installed library to the linker's
+search path using ``-L``, e.g.:
 
 .. code-block:: bash
 
-    cc -Wl,-rpath,/usr/local/lib -lcbor -o hello_cbor
+    cc hello_cbor.c -L/usr/local/lib -lcbor -o hello_cbor
+
+Replace ``/usr/local/lib`` with the actual library directory if it differs.
+The runtime search path (``-Wl,-rpath,...``) is a separate setting and does
+not replace ``-L`` for finding ``-lcbor`` at link time.
 
 **shared library missing during execution**: Verify the linkage using ``ldd``, ``otool``, or similar and adjust the compilation directives accordingly:
 
