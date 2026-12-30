@@ -414,8 +414,11 @@ static void run_suite(const char* file) {
     size_t description_length = cbor_string_length(description_item);
     char* description = malloc(description_length + 1);
     assert_non_null(description);
-    memcpy(description, cbor_string_handle(description_item),
-           description_length);
+    // Empty strings may have a NULL handle
+    if (description_length > 0) {
+      memcpy(description, cbor_string_handle(description_item),
+             description_length);
+    }
     description[description_length] = '\0';
 
     cbor_item_t* encoded = map_get(vector, "encoded");

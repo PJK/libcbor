@@ -23,6 +23,8 @@ static bool str_eq(const cbor_item_t* a, const cbor_item_t* b) {
   if (!cbor_isa_string(a) || !cbor_isa_string(b)) return false;
   if (!cbor_string_is_definite(a) || !cbor_string_is_definite(b)) return false;
   if (cbor_string_length(a) != cbor_string_length(b)) return false;
+  // Empty strings may have a NULL handle
+  if (cbor_string_length(a) == 0) return true;
   return memcmp(cbor_string_handle(a), cbor_string_handle(b),
                 cbor_string_length(a)) == 0;
 }
@@ -164,6 +166,31 @@ static void test_get_custom_str_eq(void** state _CBOR_UNUSED) {
   cbor_decref(&map);
 }
 
+static void test_get_empty_string_key(void** state _CBOR_UNUSED) {
+  /* No storage is allocated for empty strings, so their handle is NULL and a
+   * comparator must not pass it to memcmp. */
+  cbor_item_t* map = cbor_new_definite_map(1);
+  assert_true(cbor_map_add(
+      map, (struct cbor_pair){.key = cbor_move(cbor_build_string("")),
+                              .value = cbor_move(cbor_build_uint8(7))}));
+
+  cbor_item_t* key = cbor_build_string("");
+  assert_null(cbor_string_handle(key));
+
+  cbor_item_t* val = cbor_map_get(map, key, cbor_structurally_equal);
+  assert_non_null(val);
+  assert_true(cbor_get_uint8(val) == 7);
+  cbor_decref(&val);
+
+  val = cbor_map_get(map, key, str_eq);
+  assert_non_null(val);
+  assert_true(cbor_get_uint8(val) == 7);
+  cbor_decref(&val);
+
+  cbor_decref(&key);
+  cbor_decref(&map);
+}
+
 static void test_get_first_match_on_duplicate_keys(void** state _CBOR_UNUSED) {
   /* RFC 8949 §5.3: a map with duplicate keys is well-formed but not valid.
    * cbor_map_get returns the first matching entry. */
@@ -237,6 +264,7 @@ int main(void) {
       cmocka_unit_test(test_get_encoding_width_matters_with_structural_eq),
       cmocka_unit_test(test_get_custom_eq_ignores_width),
       cmocka_unit_test(test_get_custom_str_eq),
+      cmocka_unit_test(test_get_empty_string_key),
       cmocka_unit_test(test_get_first_match_on_duplicate_keys),
       cmocka_unit_test(test_get_refcount),
       cmocka_unit_test(test_get_indefinite_map),
